@@ -319,7 +319,7 @@ export function analisarMapa(mapa, rastros, agora, dispensados, opcoes = {}) {
       const cerca = cercaEm(s.lat, s.lon, polis);
       // vários clientes no mesmo lugar (vizinhos / bolinhas lado a lado): o carro para entre eles e faz todos de uma vez
       const juntos = noCliente ? clis.map((c) => [c, distM(s.lat, s.lon, c.lat, c.lon) - c.raio]).filter(([, d]) => d <= 250).sort((x, y) => x[1] - y[1])
-        .map(([c]) => `Cliente ${c.codigo} - ${c.nome}`) : [];
+        .map(([c]) => `Cliente ${c.codigo} - ${c.nome}`).filter((t, i, l) => l.indexOf(t) === i) : []; // mesmo cliente com várias bolinhas = 1 linha
       // shopping / Centro com muitos clientes no mesmo ponto: só 2 e "+ outros" (Yago)
       const ondeTxt = noCliente ? (juntos.length > 3 ? [juntos[0], `${juntos[1]} +${juntos.length - 2} outros`] : juntos).join("\n") : `Fora de cliente${cerca ? " · " + cerca.nome : ""}${local ? " · " + local : ""}`;
       if (ativa) res.porPlaca[placa] = { min, onde: ondeTxt.replace(/\n/g, " + ") };
