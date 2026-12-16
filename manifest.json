@@ -1,0 +1,37 @@
+{
+  "manifest_version": 3,
+  "name": "Assistente NOGMIX",
+  "version": "1.16",
+  "description": "Lê o Unitrac e o X e resume alertas, áreas de perigo, veículos sem sinal e notícias.",
+  "permissions": [
+    "alarms",
+    "storage",
+    "unlimitedStorage",
+    "tabs",
+    "scripting",
+    "notifications",
+    "offscreen"
+  ],
+  "host_permissions": [
+    "https://www2.portalunitrac.com/*",
+    "https://x.com/*",
+    "https://datalayer.portalunitrac.com/*",
+    "https://router.project-osrm.org/*",
+    "https://www.google.com/*",
+    "https://raw.githubusercontent.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Assistente NOGMIX",
+    "default_icon": {
+      "128": "icone.png"
+    }
+  },
+  "icons": {
+    "128": "icone.png"
+  },
+  "minimum_chrome_version": "116"
+}

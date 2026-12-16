@@ -1,0 +1,459 @@
+// Coletor em segundo plano. NÃO abre abas nem janelas: lê o Unitrac por dentro da aba do Unitrac que
+// você já tem aberta na janela principal (quadros invisíveis) e o X por um documento oculto da extensão. Somente leitura: nunca desconsidera alertas,
+// nunca altera cercas nem configurações.
+import { PADRAO, montarEstado, atualizarRastros, registrarVelocidades } from "./analise.js";
+import { CERCAS, CERCAS_INFO } from "./cercas.js";
+import { contextoMapa, trechosDoVeiculo } from "./trechos.js";
+import { KML_FACCOES, lerKmlComunidades } from "./comunidades.js";
+
+
+async function cfg() {
+  const { config } = await chrome.storage.local.get("config");
+  return { ...PADRAO, ...(config || {}) };
+}
+
+// ---------------- Painel e alarmes ----------------
+chrome.action.onClicked.addListener(() => abrirPainel());
+async function abrirPainel() {
+  const url = chrome.runtime.getURL("painel.html");
+  const [aba] = await chrome.tabs.query({ url });
+  if (aba) { await chrome.tabs.update(aba.id, { active: true }); await chrome.windows.update(aba.windowId, { focused: true }); }
+  else await chrome.tabs.create({ url });
+}
+
+async function agendar() {
+  const c = await cfg();
+  await chrome.alarms.clearAll();
+  chrome.alarms.create("veiculos", { periodInMinutes: Math.max(1, c.minVeiculos), delayInMinutes: 0.1 });
+  chrome.alarms.create("historico", { periodInMinutes: Math.max(1, c.minHistorico), delayInMinutes: 0.3 });
+  chrome.alarms.create("noticias", { periodInMinutes: Math.max(2, c.minNoticias), delayInMinutes: 0.5 });
+  chrome.alarms.create("mapa", { periodInMinutes: 10, delayInMinutes: 0.7 });
+  chrome.alarms.create("versao", { periodInMinutes: 1 });
+}
+
+// Atualização automática: quando os arquivos da pasta da extensão são trocados (versão nova no manifest),
+// a extensão se recarrega sozinha e reabre o painel se ele estava aberto.
+async function verificarVersao() {
+  try {
+    const r = await fetch(chrome.runtime.getURL("manifest.json") + "?t=" + Date.now(), { cache: "no-store" });
+    const nova = (await r.json()).version;
+    if (nova && nova !== chrome.runtime.getManifest().version) {
+      const painel = await chrome.tabs.query({ url: chrome.runtime.getURL("painel.html") });
+      await chrome.storage.local.set({ reabrirPainel: painel.length > 0 });
+      chrome.runtime.reload();
+    }
+  } catch {}
+}
+
+chrome.runtime.onInstalled.addListener(async () => {
+  await agendar();
+  const { reabrirPainel } = await chrome.storage.local.get("reabrirPainel");
+  if (reabrirPainel) { await chrome.storage.local.remove("reabrirPainel"); abrirPainel(); }
+});
+chrome.runtime.onStartup.addListener(agendar);
+chrome.runtime.onMessage.addListener((m, _s, responder) => {
+  if (m?.tipo === "reagendar") { agendar().then(() => responder(true)); return true; }
+  if (m?.tipo === "atualizarMapa") { Promise.allSettled([coletar("veiculos"), coletar("mapa")]).then(() => responder(true)); return true; }
+  if (m?.tipo === "coletarAgora") { Promise.allSettled([coletar("veiculos"), coletar("historico"), coletar("noticias"), coletar("mapa")]).then(() => responder(true)); return true; }
+});
+
+const ocupado = {};
+chrome.alarms.onAlarm.addListener((a) => (a.name === "versao" ? verificarVersao().then(lerCompartilhado) : coletar(a.name)));
+
+// ---------------- Registros compartilhados ----------------
+// O computador principal grava compartilhado.json dentro da pasta da extensão (que fica no Google Drive).
+// Nos outros computadores (sem a marca "mestre"), a extensão lê esse arquivo a cada minuto e fica só para visualizar.
+async function lerCompartilhado() {
+  try {
+    const { mestre, compartilhadoEm } = await chrome.storage.local.get(["mestre", "compartilhadoEm"]);
+    if (mestre) return;
+    const r = await fetch(chrome.runtime.getURL("compartilhado.json") + "?t=" + Date.now(), { cache: "no-store" });
+    if (!r.ok) return;
+    const j = await r.json();
+    if (!j?.em || j.em === compartilhadoEm) return;
+    const { config: atual } = await chrome.storage.local.get("config");
+    await chrome.storage.local.set({ somenteLeitura: true, compartilhadoEm: j.em, dispensados: j.dispensados || [], motivos: j.motivos || {}, aprendidos: j.aprendidos || [], config: j.config || atual });
+    if (JSON.stringify(j.config || atual) !== JSON.stringify(atual)) await agendar();
+  } catch {}
+}
+
+async function coletar(nome) {
+  if (ocupado[nome]) return;
+  ocupado[nome] = true;
+  try {
+    if (nome === "veiculos") {
+      const [v, p] = await Promise.all([lerGrade("veiculos"), lerGrade("pendentes")]);
+      const { rastros } = await chrome.storage.local.get("rastros");
+      const { velocidades } = await chrome.storage.local.get("velocidades");
+      await chrome.storage.local.set({ rastros: atualizarRastros(rastros, v, new Date(), (await cfg()).empresa), velocidades: registrarVelocidades(velocidades, v, (await cfg()).empresa) });
+      await salvar({ veiculos: v, pendentes: p }, ["veiculos", "pendentes"]);
+    } else if (nome === "historico") {
+      await salvar({ historico: await lerGrade("historico") }, ["historico"]);
+    } else if (nome === "mapa") {
+      await salvar({ mapa: await lerMapa() }, ["mapa"]);
+    } else if (nome === "noticias") {
+      await salvar({ posts: await lerNoticias() }, ["noticias"]);
+    }
+  } catch (e) {
+    await registrarErro(nome, String(e.message || e));
+  } finally {
+    ocupado[nome] = false;
+  }
+}
+
+async function salvar(novo, nomes) {
+  const { brutos = {}, erros = {}, coletas = {} } = await chrome.storage.local.get(["brutos", "erros", "coletas"]);
+  const agora = new Date().toLocaleTimeString("pt-BR");
+  for (const n of nomes) { delete erros[n]; coletas[n] = agora; }
+  Object.assign(brutos, novo);
+  await chrome.storage.local.set({ brutos, erros, coletas });
+  await avisar(brutos);
+}
+
+async function registrarErro(nome, msg) {
+  const { erros = {} } = await chrome.storage.local.get("erros");
+  erros[nome] = `${new Date().toLocaleTimeString("pt-BR")} ${msg}`;
+  await chrome.storage.local.set({ erros });
+  chrome.action.setBadgeText({ text: "!" });
+  chrome.action.setBadgeBackgroundColor({ color: "#f5a524" });
+}
+
+// Ícone com o número de perigos abertos + aviso do Windows quando aparece um perigo novo.
+async function avisar(brutos) {
+  const { dispensados = [], avisados = [], rastros, aprendidos = [] } = await chrome.storage.local.get(["dispensados", "avisados", "rastros", "aprendidos"]);
+  brutos = { ...brutos, rastros, aprendidos };
+  const c = await cfg();
+  const est = montarEstado(brutos, new Set(dispensados), c, new Date(), CERCAS);
+  const abertos = est.perigo.filter((a) => !a.dispensado);
+  chrome.action.setBadgeText({ text: abertos.length ? String(abertos.length) : "" });
+  chrome.action.setBadgeBackgroundColor({ color: "#e5484d" });
+  const ja = new Set(avisados);
+  for (const a of abertos) {
+    if (ja.has(a.id)) continue;
+    ja.add(a.id);
+    chrome.notifications.create(a.id, { type: "basic", iconUrl: "icone.png", title: `⚠️ ${a.veiculo} — perigo`, message: `${a.hora} ${a.evento}`, priority: 2 });
+  }
+  await chrome.storage.local.set({ avisados: [...ja].slice(-500) });
+}
+chrome.notifications.onClicked.addListener(() => abrirPainel());
+
+// ---------------- Unitrac (pela aba que você já usa) ----------------
+const LOGIN = "Faça login no Unitrac numa aba da janela principal do Chrome (sessão expirada)";
+const SEM_ABA = "Deixe uma aba do Unitrac aberta e logada na janela principal do Chrome";
+
+// Escolhe uma aba do Unitrac numa janela normal (não anônima), sem mudar nada nela.
+async function abaUnitrac() {
+  const abas = await chrome.tabs.query({ url: "https://www2.portalunitrac.com/*" });
+  const ok = [];
+  for (const t of abas) {
+    if (t.incognito || t.discarded) continue;
+    try { const w = await chrome.windows.get(t.windowId); if (w.type !== "normal") continue; } catch { continue; }
+    ok.push(t);
+  }
+  if (!ok.length) throw new Error(SEM_ABA);
+  const logadas = ok.filter((t) => !/unitrac_login|sessaofinalizada/.test(t.url));
+  if (!logadas.length) throw new Error(LOGIN);
+  // Prefere a aba do mapa/menu, mas testa cada uma: uma aba com página de erro do Chrome (queda de internet) é pulada.
+  logadas.sort((a, b) => /mapa_acompanhamento|menu_principal/.test(b.url) - /mapa_acompanhamento|menu_principal/.test(a.url) || (b.lastAccessed || 0) - (a.lastAccessed || 0));
+  for (const t of logadas) {
+    try {
+      const [r] = await chrome.scripting.executeScript({ target: { tabId: t.id }, world: "MAIN", func: () => !!document.body && document.readyState !== "loading" });
+      if (r?.result) return t.id;
+    } catch {}
+  }
+  throw new Error(ABA_ERRO);
+}
+const ABA_ERRO = "A aba do Unitrac está mostrando página de erro (internet caiu ou o site não respondeu). Atualize a aba do Unitrac (F5)";
+
+// Roda DENTRO da aba do Unitrac. Usa um quadro invisível (iframe) por grade, então a sua tela não muda.
+async function UNITRAC(nome, empresa) {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const BASE = location.origin + "/unitrac";
+  const G = (window.__nogmix = window.__nogmix || {});
+  const ehLogin = (u) => /unitrac_login|sessaofinalizada/.test(u || "");
+
+  function quadro() {
+    let f = G[nome];
+    if (f && f.isConnected) return f;
+    f = document.createElement("iframe");
+    f.setAttribute("aria-hidden", "true");
+    f.tabIndex = -1;
+    f.style.cssText = "position:fixed;left:-10000px;top:0;width:1200px;height:800px;border:0;visibility:hidden;pointer-events:none";
+    (document.body || document.documentElement).appendChild(f);
+    G[nome] = f;
+    return f;
+  }
+  const carregou = (f, ms = 45000) => new Promise((res, rej) => {
+    const t = setTimeout(() => rej(new Error("o Unitrac demorou demais")), ms);
+    f.addEventListener("load", () => { clearTimeout(t); res(); }, { once: true });
+  });
+  const urlDe = (f) => { try { return f.contentWindow.location.href; } catch { return ""; } };
+  async function ir(f, url) {
+    const p = carregou(f); f.src = url; await p;
+    try { f.contentWindow.HTMLMediaElement.prototype.play = () => Promise.resolve(); } catch {} // sem sons do quadro
+    const u = urlDe(f);
+    if (!u || u === "about:blank") throw new Error("o Unitrac não deixou abrir a página por dentro (bloqueio de quadro)");
+    if (ehLogin(u)) throw new Error("login");
+  }
+  async function esperarUrl(f, trecho, ms) {
+    const fim = Date.now() + ms;
+    while (Date.now() < fim) {
+      const u = urlDe(f);
+      if (ehLogin(u)) throw new Error("login");
+      if (u.includes(trecho) && f.contentDocument?.readyState === "complete") return true;
+      await sleep(400);
+    }
+    return false;
+  }
+  const ok = (f) => setTimeout(() => f.contentWindow.scBtnFn_sys_format_ok && f.contentWindow.scBtnFn_sys_format_ok(), 10);
+
+  async function abrir(f) {
+    if (nome === "veiculos") {
+      await ir(f, BASE + "/unitrac_monitorar_filtro/");
+      ok(f);
+      if (!(await esperarUrl(f, "monitorarveiculo_consulta", 30000))) throw new Error("não abriu Monitorar Veículos");
+    } else if (nome === "pendentes") {
+      await ir(f, BASE + "/unitrac_alerta_consulta/");
+    } else {
+      await ir(f, BASE + "/unitrac_alertasregistrados_filtro/");
+      f.contentDocument.querySelector('input[name=tipoperiodo][value="1"]')?.click(); // "Hoje"
+      await sleep(800);
+      let pronto = false;
+      for (let i = 0; i < 3 && !pronto; i++) { ok(f); pronto = await esperarUrl(f, "alertasregistrados_consulta", 12000); }
+      if (!pronto) throw new Error("não abriu Alertas Registrados");
+    }
+  }
+
+  async function ler(f) {
+    const doc = f.contentDocument;
+    const form = doc && [...doc.forms].find((x) => x.elements.nmgp_quant_linhas && x.elements.script_case_init);
+    if (!form) return { erro: "sem_formulario" };
+    const init = form.elements.script_case_init.value, url = form.action;
+    const post = async (p) => {
+      const r = await fetch(url, { method: "POST", body: new URLSearchParams({ ...p, script_case_init: init }), credentials: "include" });
+      const t = await r.text();
+      if (!/scGrid/.test(t) && (/type="password"/.test(t) || /sessaofinalizada|sess[aã]o de navega[cç][aã]o expirou/i.test(t))) return null;
+      return new DOMParser().parseFromString(t, "text/html");
+    };
+    let campo = "EMPRESA";
+    const sel = doc.querySelector("select[name=nmgp_fast_search]");
+    if (sel) { const o = [...sel.options].find((o) => o.text.trim().toUpperCase() === "EMPRESA"); if (o) campo = o.value; }
+    if (!(await post({ nmgp_opcao: "fast_search", nmgp_fast_search: campo, nmgp_cond_fast_search: "qp", nmgp_arg_fast_search: empresa }))) return { erro: "login" };
+    const d = await post({ nmgp_opcao: "muda_qt_linhas", nmgp_quant_linhas: "1000" });
+    if (!d) return { erro: "login" };
+    const hr = d.querySelector("tr.scGridLabel");
+    if (!hr) return { cabecalho: [], linhas: [] };
+    const limpa = (c) => (c.textContent || "").trim().replace(/\s+/g, " ");
+    const cab = [...hr.children].map(limpa);
+    const linhas = [...d.querySelectorAll("tr[class*=scGridField]")].map((r) => [...r.children].map(limpa)).filter((r) => r.length === cab.length);
+    return { cabecalho: cab, linhas };
+  }
+
+  try {
+    const f = quadro();
+    const hoje = new Date().toDateString();
+    const reaproveita = /consulta/.test(urlDe(f)) && !(nome === "historico" && G.dia !== hoje);
+    if (!reaproveita) { await abrir(f); if (nome === "historico") G.dia = hoje; }
+    let r = await ler(f);
+    if (r.erro && reaproveita) { await abrir(f); r = await ler(f); }
+    return r;
+  } catch (e) {
+    return { erro: e.message === "login" ? "login" : String(e.message || e) };
+  }
+}
+
+async function lerGrade(nome) {
+  const c = await cfg();
+  const tabId = await abaUnitrac();
+  const [res] = await chrome.scripting.executeScript({ target: { tabId }, world: "MAIN", func: UNITRAC, args: [nome, c.empresa] });
+  const r = res?.result;
+  if (!r) throw new Error("sem resposta da aba do Unitrac");
+  if (r.erro === "login") throw new Error(LOGIN);
+  if (r.erro) throw new Error(`${nome}: ${r.erro}`);
+  return r;
+}
+
+// ---------------- X / Notícias (documento oculto da extensão, sem aba) ----------------
+async function documentoOculto() {
+  const url = chrome.runtime.getURL("oculto.html");
+  const existe = await chrome.runtime.getContexts({ contextTypes: ["OFFSCREEN_DOCUMENT"], documentUrls: [url] });
+  if (existe.length) return;
+  try {
+    await chrome.offscreen.createDocument({ url: "oculto.html", reasons: ["DOM_PARSER"], justification: "Ler as últimas postagens dos perfis do X" });
+  } catch (e) { if (!/single offscreen|already/i.test(String(e))) throw e; }
+}
+
+async function lerNoticias() {
+  const c = await cfg();
+  const contas = c.contas.split(/[,\s]+/).map((x) => x.replace(/^@/, "")).filter(Boolean);
+  await documentoOculto();
+  const r = await chrome.runtime.sendMessage({ tipo: "lerX", contas });
+  if (!r) throw new Error("não consegui ler o X");
+  if (r.erros.length === contas.length) throw new Error("X sem postagens: confira se está logado no X neste Chrome");
+  return r.posts;
+}
+
+// ---------------- Mapa do Acompanhamento de Serviço: clientes (bolinhas), STOPs e cercas ----------------
+// Mesmos dados que o mapa do Acompanhamento de Serviço usa (datalayer do Unitrac). Somente leitura.
+const DL = "https://datalayer.portalunitrac.com";
+const tags = (xml, tag) => [...xml.matchAll(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)</${tag}>`, "g"))].map((m) => m[1]);
+const campo = (bloco, t) => { const m = bloco.match(new RegExp(`<${t}>([\\s\\S]*?)</${t}>`)); return m ? m[1].replace(/&amp;/g, "&").trim() : ""; };
+const dataBR = (d) => `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()} 00:00:00`;
+
+// Lista de veículos (código interno) da tela Acompanhamento de Serviço, lida num quadro invisível da sua aba do Unitrac.
+async function IDS_VEICULOS() {
+  const f = document.createElement("iframe");
+  f.style.cssText = "position:fixed;left:-10000px;top:0;width:900px;height:600px;border:0;visibility:hidden";
+  document.body.appendChild(f);
+  try {
+    f.src = location.origin + "/unitrac/unitrac_menu_principal2/unitrac_menu_principal2_form_php.php?sc_item_menu=item_198&sc_apl_menu=acompanhamento_alvo_servico_filtro&sc_apl_link=%2Funitrac%2F&sc_usa_grupo=";
+    const fim = Date.now() + 40000;
+    while (Date.now() < fim) {
+      await new Promise((r) => setTimeout(r, 500));
+      let d; try { d = f.contentDocument; } catch { d = null; }
+      if (!d) continue;
+      if (/unitrac_login|sessaofinalizada/.test(d.location.href)) return { erro: "login" };
+      const sel = d.querySelector("[name^=veiculos_orig]");
+      if (sel && sel.options.length) return { lista: [...sel.options].map((o) => [o.value, o.text]) };
+    }
+    return { erro: "não abriu o Acompanhamento de Serviço" };
+  } finally { f.remove(); }
+}
+
+async function idsVeiculos(c) {
+  const { idsCache2 } = await chrome.storage.local.get("idsCache2");
+  if (idsCache2 && Date.now() - idsCache2.em < 3600000 && idsCache2.lista.length) return idsCache2.lista;
+  const tabId = await abaUnitrac();
+  const [res] = await chrome.scripting.executeScript({ target: { tabId }, world: "MAIN", func: IDS_VEICULOS });
+  const r = res?.result;
+  if (!r || r.erro) throw new Error(r?.erro === "login" ? LOGIN : "veículos do Acompanhamento: " + (r?.erro || "sem resposta"));
+  // "NOGMIX - PADRÃO - NOGMIX - TUO-4G05 - TUO-4G05 (15/12/2026 13:13:01)"
+  const lista = r.lista.map(([id, txt]) => {
+    const partes = txt.replace(/\s*\([^)]*\)\s*$/, "").split(" - ");
+    return { id, empresa: partes[0] || "", grupo: partes.slice(1, 3).join(" - "), placa: partes[partes.length - 1] || "", ident: partes[partes.length - 2] || "" };
+  }).filter((v) => semAcentoBg(v.empresa).includes(semAcentoBg(c.empresa)) || /LP ALIMENTOS/.test(semAcentoBg(v.empresa)));
+  await chrome.storage.local.set({ idsCache2: { em: Date.now(), lista } });
+  return lista;
+}
+const semAcentoBg = (t) => (t || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase();
+
+// Roda DENTRO da aba do Unitrac (mesma origem do mapa): baixa clientes, STOPs, rastros e cercas do datalayer.
+async function MAPA_DADOS(veics, codUsuario, p4, p5, codigosCercas) {
+  const DL = "https://datalayer.portalunitrac.com";
+  const tags = (xml, tag) => [...xml.matchAll(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)</${tag}>`, "g"))].map((m) => m[1]);
+  const campo = (b, t) => { const m = b.match(new RegExp(`<${t}>([\\s\\S]*?)</${t}>`)); return m ? m[1].replace(/&amp;/g, "&").trim() : ""; };
+  const decodificar = (s) => { // polyline do Google -> [[lat, lon]], guardando um ponto a cada ~130 m
+    const pts = []; let i = 0, lat = 0, lon = 0, ult = null;
+    while (i < s.length) {
+      for (const k of [0, 1]) { let r = 0, sh = 0, b; do { b = s.charCodeAt(i++) - 63; r |= (b & 31) << sh; sh += 5; } while (b >= 32 && i < s.length); const d = r & 1 ? ~(r >> 1) : r >> 1; if (k) lon += d; else lat += d; }
+      const p = [lat / 1e5, lon / 1e5];
+      if (!ult || Math.abs(p[0] - ult[0]) + Math.abs(p[1] - ult[1]) > 0.0012) { pts.push(p); ult = p; }
+    }
+    return pts;
+  };
+  const out = { clientes: [], stops: {}, rastros: {}, poligonos: [], erros: 0 };
+  const agoraP = new Date(), horasHoje = Math.max(1, Math.ceil((agoraP - new Date(agoraP.toDateString())) / 3600000)); // rastro só de hoje
+  const xml = await (await fetch(`${DL}/servicos?p1=${veics.map((v) => v.id).join(",")}&p2=${encodeURIComponent(codUsuario)}&p3=0&p4=${encodeURIComponent(p4)}&p5=${encodeURIComponent(p5)}`)).text();
+  out.clientes = tags(xml, "marker").map((m) => ({ veicId: campo(m, "c0"), veiculo: campo(m, "c1"), codigo: campo(m, "c10"), nome: campo(m, "c11"),
+    lat: +campo(m, "c12"), lon: +campo(m, "c13"), raio: +campo(m, "c14") || 100, situacao: campo(m, "c16") })).filter((x) => x.codigo && x.lat);
+  const comCliente = new Set(out.clientes.map((c) => c.veicId));
+  const alvo = veics.filter((v) => !/SECUND/i.test(v.grupo) && (/NOGMIX/i.test(v.empresa) || comCliente.has(v.id)));
+  for (let i = 0; i < alvo.length; i += 6) {
+    await Promise.all(alvo.slice(i, i + 6).map(async (v) => {
+      try {
+        const x = await (await fetch(`${DL}/stops/${v.id}/24`)).text();
+        out.stops[v.id] = tags(x, "item").map((it) => ({ data: campo(it, "data"), min: +campo(it, "tempoparada") || 0, lat: +campo(it, "latitude"), lon: +campo(it, "longitude") })).filter((s) => s.data && s.lat);
+        if (comCliente.has(v.id)) {
+          const r = await (await fetch(`${DL}/rastro/${v.id}/${horasHoje}`)).text();
+          const pl = tags(r, "polyline").join("");
+          if (pl) out.rastros[v.id] = decodificar(pl.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">"));
+        }
+      } catch { out.erros++; }
+    }));
+  }
+  if (codigosCercas) {
+    try {
+      const px = await (await fetch(DL + "/areas", { method: "POST", body: new URLSearchParams({ a: codigosCercas }) })).text();
+      out.poligonos = tags(px, "poly").map((p) => ({ codigo: campo(p, "c").replace("AI_", ""), grupo: campo(p, "g"), nome: campo(p, "n"),
+        pontos: campo(p, "p").split(";").filter(Boolean).map((s) => s.split(",").map(Number)) })).filter((p) => p.pontos.length >= 3);
+    } catch {}
+  }
+  return out;
+}
+
+async function lerMapa() {
+  const c = await cfg();
+  const veics = await idsVeiculos(c);
+  if (!veics.length) throw new Error("nenhum veículo no Acompanhamento de Serviço");
+  const hoje = new Date(), amanha = new Date(Date.now() + 86400000);
+  const { poligonos } = await chrome.storage.local.get("poligonos");
+  const precisaCercas = !(poligonos && Date.now() - poligonos.em < 86400000 && poligonos.lista.length);
+  const tabId = await abaUnitrac();
+  const [res] = await chrome.scripting.executeScript({ target: { tabId }, world: "MAIN", func: MAPA_DADOS,
+    args: [veics, c.codUsuario, dataBR(hoje), dataBR(amanha), precisaCercas ? CERCAS_INFO.map((x) => x[0]).join(",") : ""] });
+  const r = res?.result;
+  if (!r) throw new Error("sem resposta da aba do Unitrac (mapa)");
+  let lista = poligonos?.lista || [];
+  if (precisaCercas && r.poligonos.length) { lista = r.poligonos; await chrome.storage.local.set({ poligonos: { em: Date.now(), lista } }); }
+  const mapa = { em: Date.now(), veiculos: veics, clientes: r.clientes, stops: r.stops, rastros: r.rastros, poligonos: lista };
+  mapa.rotasTrecho = await rotasDosTrechos(mapa);
+  return mapa;
+}
+
+// Caminho pelas ruas de cada trecho suspeito (cliente -> próximo cliente ou -> base), com alternativas (OSRM, serviço
+// público e gratuito). Só vão as coordenadas de início e fim do trecho (sem nomes). Guardado durante o dia.
+function decodificarPolyline(s, passo = 0) {
+  const pts = []; let i = 0, lat = 0, lon = 0, ult = null;
+  while (i < s.length) {
+    for (const k of [0, 1]) { let r = 0, sh = 0, b; do { b = s.charCodeAt(i++) - 63; r |= (b & 31) << sh; sh += 5; } while (b >= 32 && i < s.length); const d = r & 1 ? ~(r >> 1) : r >> 1; if (k) lon += d; else lat += d; }
+    const p = [lat / 1e5, lon / 1e5];
+    if (!ult || Math.abs(p[0] - ult[0]) + Math.abs(p[1] - ult[1]) > passo) { pts.push(p); ult = p; }
+  }
+  return pts;
+}
+// mapa das facções (público), baixado 1x por semana
+async function comunidades() {
+  const { comunidades: c } = await chrome.storage.local.get("comunidades");
+  if (c?.lista?.length && Date.now() - c.em < 7 * 86400000) return c.lista;
+  try {
+    const lista = lerKmlComunidades(await (await fetch(KML_FACCOES)).text());
+    if (lista.length > 100) { const em = Date.now(); await chrome.storage.local.set({ comunidades: { em, lista }, comunidadesEm: em }); return lista; }
+  } catch (e) { await registrarErro("comunidades", String(e.message || e)); }
+  return c?.lista || [];
+}
+async function rotasDosTrechos(mapa) {
+  const dia = new Date().toDateString();
+  let { rotasTrecho } = await chrome.storage.local.get("rotasTrecho");
+  if (rotasTrecho?.dia !== dia) rotasTrecho = { dia, rotas: {} };
+  const ctx = { ...contextoMapa(mapa, new Date()), comunidades: await comunidades() };
+  const pedidos = new Map();
+  for (const v of mapa.veiculos) {
+    if (/SECUND/i.test(v.grupo) || !mapa.rastros?.[v.id]) continue;
+    const clis = mapa.clientes.filter((c) => c.veicId === v.id);
+    if (!clis.length) continue;
+    for (const t of trechosDoVeiculo(clis, mapa.stops?.[v.id] || [], mapa.rastros[v.id], ctx)) if (t.chave && !rotasTrecho.rotas[t.chave]) pedidos.set(t.chave, t);
+  }
+  let n = 0;
+  for (const [chave, t] of pedidos) {
+    if (n++ >= 30) break; // o resto fica para a próxima rodada
+    try {
+      const url = `https://router.project-osrm.org/route/v1/driving/${t.A[1]},${t.A[0]};${t.B[1]},${t.B[0]}?alternatives=3&steps=true&overview=false&geometries=polyline`;
+      const j = await (await fetch(url)).json();
+      if (j.code !== "Ok") continue;
+      const alts = [], nomes = [];
+      for (const r of j.routes) {
+        const pts = [], nm = [];
+        for (const lg of r.legs) for (const st of lg.steps) {
+          const nome = st.ref ? (st.name ? `${st.name} (${st.ref})` : st.ref) : st.name || "";
+          for (const q of decodificarPolyline(st.geometry, 0.0008)) { pts.push([+q[0].toFixed(5), +q[1].toFixed(5)]); nm.push(nome); }
+        }
+        alts.push(pts); nomes.push(nm);
+      }
+      rotasTrecho.rotas[chave] = { alts, nomes };
+    } catch { /* sem rota: o trecho fica para a próxima rodada */ }
+    await new Promise((r) => setTimeout(r, 350));
+  }
+  await chrome.storage.local.set({ rotasTrecho });
+  await chrome.storage.local.remove("rotasOsrm");
+  return rotasTrecho.rotas;
+}

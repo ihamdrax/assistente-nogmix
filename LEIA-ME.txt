@@ -1,0 +1,28 @@
+ASSISTENTE NOGMIX - extensão do Chrome (sem Python)
+=====================================================
+
+Instalar (uma vez, 1 minuto)
+----------------------------
+1. No Chrome, abra o endereço:  chrome://extensions
+2. Ligue "Modo do desenvolvedor" (canto superior direito).
+3. Clique em "Carregar sem compactação" e escolha ESTA pasta.
+4. Clique no ícone de quebra-cabeça do Chrome e fixe o "Assistente NOGMIX" (ícone vermelho de caminhão).
+
+Usar
+----
+- Deixe UMA aba do Unitrac aberta e logada na janela principal do Chrome (o mapa, por exemplo), como já faz no dia a dia.
+  A extensão lê os dados por dentro dessa aba, sem mudar a sua tela e sem abrir abas ou janelas novas.
+- Fique logado no X nesse Chrome. As notícias são lidas por trás, sem abrir aba.
+- Clique no ícone do caminhão para abrir o painel (essa é a única aba que a extensão abre, e só quando você clica).
+- O número vermelho no ícone = entradas em área de PERIGO ainda abertas. Quando aparece um perigo novo, o Windows mostra um aviso.
+- Se a sessão do Unitrac expirar, o painel avisa e mostra o link para entrar de novo.
+
+Abas do painel
+--------------
+Resumo · Áreas de perigo (botão Remover para entradas autorizadas) · Alertas do dia · Veículos/Offline · Notícias · Configurações
+
+Ela só LÊ: nunca desconsidera alertas, não mexe em cercas nem em configurações do Unitrac.
+Carros da LP Alimentos ficam de fora. Falhas conhecidas (EJR-8A50, LQO-2H20) não contam como perigo (dá para mudar em Configurações).
+
+Atualização automática: quando os arquivos desta pasta são trocados por uma versão nova, a extensão
+percebe em até 1 minuto e se recarrega sozinha (o painel reabre). Não precisa mexer em chrome://extensions.

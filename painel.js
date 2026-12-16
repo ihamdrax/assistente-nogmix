@@ -1,0 +1,584 @@
+import { PADRAO, montarEstado } from "./analise.js";
+import { CERCAS } from "./cercas.js";
+import { aprender } from "./aprender.js";
+import { localDe } from "./geo.js";
+
+const ABAS = [["resumo", "Resumo"], ["perigo", "Áreas de perigo"], ["alertas", "Alertas do dia"], ["veiculos", "Veículos / Offline"], ["paradas", "Paradas"], ["desvios", "Desvios de rota"], ["noticias", "Notícias"], ["config", "Configurações"]];
+let aba = localStorage.aba || "resumo";
+let LEITURA = false; // computador só de visualização (registros vêm do computador principal)
+let E = null, S = {}, COM = null; // COM = comunidades (grande: lido só quando muda)
+const filtros = { verDisp: false, verDispN: false, soAlta: false, cat: "todas", pag: 1 };
+const TIPOS = [["todas", "Todas"], ["transito", "Acidente / Trânsito", ["Acidente", "Trânsito"]], ["tiroteio", "Tiroteio", ["Tiroteio"]], ["operacao", "Operação policial", ["Operação policial"]]];
+const POR_PAGINA = 10;
+let chaveNoticias = "";
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const $ = (id) => document.getElementById(id);
+
+async function carregar() {
+  S = await chrome.storage.local.get(["brutos", "erros", "coletas", "dispensados", "config", "rastros", "motivos", "aprendidos", "velocidades", "somenteLeitura", "mestre", "compartilhadoEm"]);
+  LEITURA = !!S.somenteLeitura && !S.mestre;
+  const cfg = { ...PADRAO, ...(S.config || {}) };
+  if (!COM || COM.em !== (await chrome.storage.local.get("comunidadesEm")).comunidadesEm) {
+    const { comunidades } = await chrome.storage.local.get("comunidades");
+    COM = { em: comunidades?.em, lista: comunidades?.lista || [] };
+  }
+  E = montarEstado({ ...(S.brutos || {}), rastros: S.rastros, aprendidos: S.aprendidos || [], comunidades: COM.lista }, new Set(S.dispensados || []), cfg, new Date(), CERCAS);
+  render(cfg);
+}
+
+function nav() {
+  const r = E?.resumo || {};
+  const n = { perigo: r.perigoAbertos, noticias: E ? E.noticias.filter((x) => !x.dispensado && !vistas.has(x.id)).length : 0, veiculos: r.offlinePrimarios, paradas: E ? E.paradas.filter((x) => x.ativa && !x.dispensado).length : 0, desvios: E ? (E.desvios || []).filter((x) => !x.dispensado).length : 0 };
+  $("nav").innerHTML = ABAS.map(([id, t]) => `<button data-aba="${id}" class="${id === aba ? "on" : ""}">${t}${n[id] ? `<span class="badge">${n[id]}</span>` : ""}</button>`).join("");
+  document.querySelectorAll(".aba").forEach((s) => s.classList.toggle("on", s.id === aba));
+}
+
+let atualizandoMapa = false;
+const botaoAtualizar = () => `<button class="mini" data-acao="atualizarMapa" ${atualizandoMapa ? "disabled" : ""}>${atualizandoMapa ? "Atualizando…" : "Atualizar agora"}</button>
+  <span class="mut">${S.erros?.mapa ? "Erro na última leitura: " + esc(S.erros.mapa) : S.coletas?.mapa ? "Última leitura: " + esc(S.coletas.mapa) : "Ainda não lido"}</span>`;
+const botaoDisp = (id, disp) => LEITURA ? "" : `<button class="mini" data-acao="${disp ? "restaurar" : "dispensar"}" data-id="${esc(id)}">${disp ? "Restaurar" : "Remover"}</button>`;
+
+function linhaAlerta(a, comBotao) {
+  const cls = a.dispensado || a.conhecido ? "dim" : a.nivel;
+  return `<tr class="${cls}"><td>${a.hora}</td><td><b>${esc(a.veiculo)}</b><br><span class="mut">${a.rastreadores.join(" + ")}</span></td>
+    <td>${esc(a.evento)}${a.conhecido ? ' <span class="tag">falha conhecida</span>' : ""}</td>
+    <td>${a.situacao === "PENDENTE" ? '<span class="tag yel">pendente</span>' : `<span class="mut">${esc(a.tratadoPor)}</span>`}</td>
+    <td>${a.mapa ? `<a href="${a.mapa}" target="_blank">mapa</a>` : ""}</td>${comBotao ? `<td>${botaoDisp(a.id, a.dispensado)}</td>` : ""}</tr>`;
+}
+
+function render(cfg) {
+  const r = E.resumo, erros = Object.entries(S.erros || {});
+  const semDados = !S.brutos || !Object.keys(S.brutos).length;
+  $("atual").textContent = "Atualizado " + r.atualizado;
+  const avisoErros = erros.length ? `<div class="aviso">⚠️ ${erros.map(([k, v]) => `<b>${esc(k)}</b>: ${esc(v)}`).join("<br>")}
+    <br><a href="https://www2.portalunitrac.com/unitrac/unitrac_login/unitrac_login.php" target="_blank">Abrir login do Unitrac</a> · <a href="https://x.com/login" target="_blank">Abrir login do X</a></div>` : "";
+
+  $("resumo").innerHTML = `${avisoErros}
+    ${semDados ? '<div class="aviso">Coletando os primeiros dados… leva cerca de 1 minuto. Deixe uma aba do Unitrac aberta e logada na janela principal, e fique logado no X neste Chrome.</div>' : ""}
+    <div class="cards">
+      <div class="card ${r.perigoAbertos ? "red" : "grn"}"><b>${r.perigoAbertos}</b><span>entradas em área de PERIGO (abertas)</span></div>
+      <div class="card ${r.entradasAtencao ? "yel" : ""}"><b>${r.entradasAtencao}</b><span>entradas em áreas de atenção</span></div>
+      <div class="card ${r.offlinePrimarios ? "red" : "grn"}"><b>${r.offlinePrimarios}</b><span>rastreadores PRIMÁRIOS sem sinal (${r.offlineTotal} no total)</span></div>
+      <div class="card"><b>${r.sairamBase}</b><span>saíram da base hoje</span></div>
+      <div class="card"><b>${r.retornaram.length}</b><span>já retornaram à base</span></div>
+      <div class="card ${r.pendentes ? "yel" : ""}"><b>${r.pendentes}</b><span>alertas pendentes</span></div>
+      <div class="card ${r.noticiasImportantes ? "red" : ""}"><b>${r.noticiasImportantes}</b><span>notícias importantes</span></div>
+    </div>
+    <p class="mut">Na rua (saiu e ainda não voltou): ${r.naRua.map(esc).join(", ") || "—"}</p>
+    <p class="mut">Retornaram: ${r.retornaram.map(esc).join(", ") || "—"}</p>
+    <h2>O que aconteceu hoje, por veículo</h2>
+    ${E.linhaTempo.length ? E.linhaTempo.map((v) => `<div class="tl ${v.perigo ? "perigo" : ""}"><b>${esc(v.veiculo)}</b>${v.eventos.map(esc).join(" · ")}</div>`).join("") : '<div class="vazio">Nenhum evento ainda.</div>'}`;
+
+  const per = E.perigo.filter((a) => filtros.verDisp || !a.dispensado);
+  $("perigo").innerHTML = `<div class="filtros"><label><input type="checkbox" data-filtro="verDisp" ${filtros.verDisp ? "checked" : ""}> mostrar removidos</label>
+    <span class="mut">Cercas vermelhas, botão de pânico e jammer (falhas conhecidas ficam de fora). "Remover" quando a entrada for autorizada.</span></div>
+    ${per.length ? `<table><tr><th>Hora</th><th>Veículo</th><th>Evento</th><th>Situação</th><th></th><th></th></tr>${per.map((a) => linhaAlerta(a, true)).join("")}</table>` : '<div class="vazio">Nenhuma entrada em área de perigo hoje. 👍</div>'}
+    <h2>Entradas em áreas de atenção</h2>
+    ${E.atencao.length ? `<table><tr><th>Hora</th><th>Veículo</th><th>Evento</th><th>Situação</th><th></th></tr>${E.atencao.map((a) => linhaAlerta(a, false)).join("")}</table>` : '<div class="vazio">Nenhuma.</div>'}`;
+
+  $("alertas").innerHTML = E.alertas.length ? `<table><tr><th>Hora</th><th>Veículo</th><th>Evento</th><th>Situação</th><th></th></tr>${E.alertas.map((a) => linhaAlerta(a, false)).join("")}</table>` : '<div class="vazio">Nenhum alerta hoje.</div>';
+
+  renderVeiculos(cfg);
+  renderParadas();
+  renderDesvios();
+  const diag = $("diag") || Object.assign(document.createElement("div"), { id: "diag", className: "mut" });
+  if (!diag.isConnected) { diag.style.marginTop = "24px"; $("config").appendChild(diag); }
+  const rv = Object.values(S.rastros?.veic || {});
+  diag.innerHTML = `<b>Diagnóstico</b><br>Colunas da grade de veículos: ${esc((S.brutos?.veiculos?.cabecalho || []).join(" | "))}<br>
+    Mapa do Acompanhamento: ${S.brutos?.mapa ? `${S.brutos.mapa.veiculos.length} rastreadores, ${S.brutos.mapa.clientes.length} clientes, STOPs de ${Object.keys(S.brutos.mapa.stops || {}).length} carros, ${(S.brutos.mapa.poligonos || []).length} cercas` : "ainda não lido"}<br>
+    Rastro: ${rv.length} rastreadores, ${rv.filter((v) => v.ult - v.desde >= 30 * 60000).length} parados há 30+ min, base ${S.rastros?.base ? "conhecida" : "ainda não"}.`;
+
+  renderNoticias(cfg);
+  marcarVistas();
+
+  const apr = $("aprendidos") || Object.assign(document.createElement("div"), { id: "aprendidos" });
+  if (!apr.isConnected) { apr.style.marginTop = "24px"; $("config").appendChild(apr); }
+  const la = S.aprendidos || [];
+  apr.innerHTML = `<h2>Lugares aprendidos pelos motivos</h2><p class="mut">Quando você remove uma parada ou um desvio e escreve o motivo, a extensão entende o tipo de lugar e guarda o ponto. Se outro carro parar a até 250 m dali, ela já reconhece. Oficina, posto, lava-jato, fornecedor, cliente e base saem sozinhos da lista. Refeição, casa do motorista e outros só ganham a etiqueta 📘.</p>
+    ${la.length ? `<table><tr><th>Tipo</th><th>Motivo</th><th>Carro</th><th>Data</th><th></th><th></th></tr>${la.map((a, i) => `<tr><td>${esc(a.nome)}</td><td>${esc(a.motivo)}</td><td>${esc(a.veiculo)}</td><td>${esc(a.quando)}</td>
+      <td><a href="https://www.google.com/maps?q=${a.lat},${a.lon}" target="_blank">mapa</a></td><td>${LEITURA ? "" : `<button class="mini" data-acao="esquecer" data-i="${i}">Esquecer</button>`}</td></tr>`).join("")}</table>` : '<div class="vazio">Nenhum ainda.</div>'}`;
+
+  if (!$("config").dataset.pronto) {
+    $("config").dataset.pronto = "1";
+    $("config").innerHTML = `
+      <label class="campo">Minutos sem comunicação para considerar sem sinal</label><input type="number" id="c_offlineMin" min="1" value="${cfg.offlineMin}">
+      <label class="campo">Falhas conhecidas (não contam como perigo). Formato: PLACA: EVENTO, EVENTO / PLACA: EVENTO</label><textarea id="c_falhasConhecidas" rows="2">${esc(cfg.falhasConhecidas.replace(/\s*\|\s*/g, " / "))}</textarea>
+      <label class="campo">Contas do X (separadas por vírgula)</label><textarea id="c_contas" rows="3">${esc(cfg.contas)}</textarea>
+      <label class="campo">Mostrar notícias das últimas (horas)</label><input type="number" id="c_horasNoticias" min="1" value="${cfg.horasNoticias}">
+      <label class="campo">Atualizar veículos e alertas pendentes a cada (min)</label><input type="number" id="c_minVeiculos" min="1" value="${cfg.minVeiculos}">
+      <label class="campo">Atualizar histórico de alertas a cada (min)</label><input type="number" id="c_minHistorico" min="1" value="${cfg.minHistorico}">
+      <label class="campo">Atualizar notícias a cada (min)</label><input type="number" id="c_minNoticias" min="2" value="${cfg.minNoticias}">
+      <p><button class="btn" data-acao="salvarConfig">Salvar</button> <button class="btn" data-acao="coletarAgora">Atualizar tudo agora</button> <span id="c_msg" class="mut"></span></p>
+      <h2>Última coleta</h2><p class="mut" id="c_coletas"></p>
+      <h2>Backup dos dados</h2><p class="mut">Guarda remoções, motivos, lugares aprendidos, configurações e histórico de velocidade num arquivo. Use para levar os dados para outro computador ou para a nova pasta.</p>
+      <h2>Atualização online</h2><p class="mut">Nos outros computadores: clique em "Atualizar agora" e, na primeira vez, escolha a pasta "Assistente NOGMIX" (onde a extensão foi extraída) e permita editar. Depois disso a extensão se atualiza sozinha a cada 10 minutos quando houver versão nova (com o painel aberto).</p>
+      <p><button class="btn" data-acao="atualizarOnline">Atualizar agora</button> <button class="btn" data-acao="escolherPastaExt">Escolher a pasta de novo</button> <span id="c_online" class="mut"></span></p>
+      <h2>Compartilhar com outros computadores</h2><p class="mut">No computador principal, clique abaixo e escolha a pasta da extensão no Google Drive ("Assistente NOGMIX"). Suas remoções, motivos, lugares aprendidos e configurações passam a ser gravados lá, e os outros computadores (com a pasta só como leitor) mostram tudo sem poder alterar.</p>
+      <p><button class="btn" data-acao="virarPrincipal">Este é o computador principal</button> <span id="c_comp" class="mut"></span></p>
+      <p><button class="btn" data-acao="exportarDados">Salvar backup</button> <button class="btn" data-acao="importarDados">Restaurar backup</button> <input type="file" id="c_arquivo" accept=".json" style="display:none"> <span id="c_bkp" class="mut"></span></p>`;
+    $("c_arquivo").addEventListener("change", importarArquivo);
+  }
+  $("c_coletas").textContent = Object.entries(S.coletas || {}).map(([k, v]) => `${k} ${v}`).join(" · ") || "ainda nenhuma";
+  document.querySelectorAll('#config input:not([type=file]), #config textarea').forEach((x) => { x.disabled = LEITURA; });
+  document.querySelectorAll('[data-acao="salvarConfig"],[data-acao="importarDados"]').forEach((x) => { x.style.display = LEITURA ? "none" : ""; });
+  renderModo();
+  nav();
+}
+
+// ---------------- Compartilhamento (computador principal grava, os outros só leem) ----------------
+const IDB = () => new Promise((ok, erro) => { const r = indexedDB.open("assistente", 1); r.onupgradeneeded = () => r.result.createObjectStore("kv"); r.onsuccess = () => ok(r.result); r.onerror = () => erro(r.error); });
+async function idb(modo, valor, chave = "pasta") {
+  const db = await IDB();
+  return new Promise((ok, erro) => { const t = db.transaction("kv", modo ? "readwrite" : "readonly").objectStore("kv"); const r = modo ? t.put(valor, chave) : t.get(chave); r.onsuccess = () => ok(r.result); r.onerror = () => erro(r.error); });
+}
+
+// ---------------- Atualização online (outros computadores) ----------------
+// O código fica publicado no GitHub. O painel compara a versão de lá com a daqui e, com a pasta da extensão autorizada
+// (uma vez por computador), baixa os arquivos, grava por cima e recarrega a extensão.
+const REPO = "https://raw.githubusercontent.com/ihamdrax/assistente-nogmix/main/";
+let online = { versao: "", msg: "", rodando: false };
+const nv = (v) => String(v || "0").split(".").map(Number);
+const maior = (a, b) => { const x = nv(a), y = nv(b); for (let i = 0; i < Math.max(x.length, y.length); i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
+async function verificarOnline(auto) {
+  try {
+    const r = await fetch(REPO + "manifest.json?t=" + Date.now(), { cache: "no-store" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    online.versao = (await r.json()).version || "";
+  } catch (e) { online.versao = ""; online.msg = "Não consegui ver a versão online (" + e.message + ")"; renderOnline(); return; }
+  online.msg = "";
+  if (auto && maior(online.versao, chrome.runtime.getManifest().version)) {
+    const pasta = await idb(false, null, "extPasta").catch(() => null);
+    if (pasta && (await pasta.queryPermission({ mode: "readwrite" })) === "granted") return atualizarOnline(false);
+  }
+  renderOnline();
+}
+async function atualizarOnline(escolher) {
+  if (online.rodando) return;
+  online.rodando = true; online.msg = "Atualizando…"; renderOnline();
+  try {
+    let pasta = await idb(false, null, "extPasta").catch(() => null);
+    if (!pasta || escolher) pasta = await window.showDirectoryPicker({ id: "extensao", mode: "readwrite" });
+    if ((await pasta.queryPermission({ mode: "readwrite" })) !== "granted" && (await pasta.requestPermission({ mode: "readwrite" })) !== "granted") throw new Error("sem permissão para gravar na pasta");
+    let man; try { man = JSON.parse(await (await (await pasta.getFileHandle("manifest.json")).getFile()).text()); } catch { throw new Error("essa pasta não é a da extensão (escolha a pasta \"Assistente NOGMIX\")"); }
+    if (man.name !== chrome.runtime.getManifest().name) throw new Error("essa pasta não é a da extensão");
+    await idb(true, pasta, "extPasta");
+    const lista = await (await fetch(REPO + "arquivos.json?t=" + Date.now(), { cache: "no-store" })).json();
+    const baixados = [];
+    for (const nome of lista) { // baixa tudo antes de gravar: se a internet cair no meio, nada é trocado
+      if (!/^[\w.\-]+$/.test(nome)) continue;
+      const r = await fetch(REPO + nome + "?t=" + Date.now(), { cache: "no-store" });
+      if (!r.ok) throw new Error(nome + ": HTTP " + r.status);
+      baixados.push([nome, await r.blob()]);
+    }
+    baixados.sort((a, b) => (a[0] === "manifest.json") - (b[0] === "manifest.json")); // manifest por último
+    for (const [nome, blob] of baixados) { const w = await (await pasta.getFileHandle(nome, { create: true })).createWritable(); await w.write(blob); await w.close(); }
+    online.msg = "Atualizado. Recarregando…"; renderOnline();
+    const painel = await chrome.tabs.query({ url: chrome.runtime.getURL("painel.html") });
+    await chrome.storage.local.set({ reabrirPainel: painel.length > 0 });
+    setTimeout(() => chrome.runtime.reload(), 800);
+  } catch (e) { online.msg = e.name === "AbortError" ? "" : "Erro: " + e.message; online.rodando = false; renderOnline(); }
+}
+function renderOnline() {
+  const atual = chrome.runtime.getManifest().version, nova = online.versao && maior(online.versao, atual);
+  let b = $("bannerOnline");
+  if (!b) { b = Object.assign(document.createElement("div"), { id: "bannerOnline" }); $("nav").before(b); }
+  b.innerHTML = nova ? `<div class="aviso" style="margin:8px 16px">⬆️ Nova versão ${esc(online.versao)} disponível (esta é ${esc(atual)}). <button class="mini" data-acao="atualizarOnline">Atualizar agora</button> <span class="mut">${esc(online.msg)}</span></div>` : "";
+  if ($("c_online")) $("c_online").textContent = `Versão instalada ${atual}${online.versao ? ` · online ${online.versao}` : ""}${online.msg ? " · " + online.msg : ""}`;
+}
+setTimeout(() => verificarOnline(true), 3000);
+setInterval(() => verificarOnline(true), 10 * 60000);
+let gravacao = { ok: null, erro: "" };
+async function gravarCompartilhado(pedir) {
+  if (!S.mestre) return;
+  try {
+    const pasta = await idb(false);
+    if (!pasta) throw new Error("pasta não escolhida");
+    let p = await pasta.queryPermission({ mode: "readwrite" });
+    if (p !== "granted" && pedir) p = await pasta.requestPermission({ mode: "readwrite" });
+    if (p !== "granted") { gravacao = { ok: false, erro: "permissão" }; renderModo(); return; }
+    const d = await chrome.storage.local.get(["dispensados", "motivos", "aprendidos", "config"]);
+    const conteudo = JSON.stringify({ em: new Date().toISOString(), ...d });
+    if (conteudo.slice(conteudo.indexOf(",")) === gravarCompartilhado.ultimo) { gravacao = { ok: true, erro: "" }; return; }
+    const arq = await pasta.getFileHandle("compartilhado.json", { create: true });
+    const w = await arq.createWritable(); await w.write(conteudo); await w.close();
+    gravarCompartilhado.ultimo = conteudo.slice(conteudo.indexOf(","));
+    gravacao = { ok: true, erro: "", em: new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) };
+  } catch (e) { gravacao = { ok: false, erro: e.message }; }
+  renderModo();
+}
+async function virarPrincipal() {
+  const msg = (t) => { if ($("c_comp")) $("c_comp").textContent = t; };
+  try {
+    const pasta = await window.showDirectoryPicker({ id: "assistente", mode: "readwrite" });
+    try { await pasta.getFileHandle("manifest.json"); } catch { return msg("Essa não é a pasta da extensão (não tem manifest.json). Escolha a pasta \"Assistente NOGMIX\"."); }
+    const teste = await pasta.getFileHandle("compartilhado.json", { create: true });
+    const w = await teste.createWritable(); await w.write("{}"); await w.close();
+    await idb(true, pasta);
+    await chrome.storage.local.set({ mestre: true, somenteLeitura: false });
+    S.mestre = true; gravarCompartilhado.ultimo = "";
+    await gravarCompartilhado(false);
+    msg("Pronto: este é o computador principal.");
+  } catch (e) { msg(e.name === "AbortError" ? "" : "Não deu para gravar nessa pasta (" + e.message + "). Nos outros computadores isso é esperado: lá a pasta é só leitura."); }
+}
+function renderModo() {
+  let m = $("modo");
+  if (!m) { m = Object.assign(document.createElement("div"), { id: "modo" }); $("nav").before(m); }
+  const em = S.compartilhadoEm ? new Date(S.compartilhadoEm).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
+  m.innerHTML = LEITURA ? `<div class="aviso" style="margin:8px 16px">👁️ Modo visualização: remoções, motivos e lugares aprendidos vêm do computador principal${em ? ` (última atualização ${em})` : ""}. Aqui não é possível alterar.</div>`
+    : S.mestre && gravacao.ok === false ? `<div class="aviso" style="margin:8px 16px">⚠️ Computador principal: ${gravacao.erro === "permissão" ? "o Chrome precisa da sua permissão para gravar na pasta compartilhada." : "não consegui gravar na pasta compartilhada (" + esc(gravacao.erro) + ")."} <button class="mini" data-acao="permitirGravar">Permitir gravação</button></div>` : "";
+  if ($("c_comp") && S.mestre && !$("c_comp").textContent) $("c_comp").textContent = gravacao.ok ? `Este é o computador principal. Última gravação ${gravacao.em || "ok"}.` : "Este é o computador principal.";
+}
+chrome.storage.onChanged.addListener((mud) => { if (S.mestre && ["dispensados", "motivos", "aprendidos", "config"].some((k) => k in mud)) setTimeout(() => gravarCompartilhado(false), 500); });
+setTimeout(() => gravarCompartilhado(false), 1500);
+
+const CHAVES_BKP = ["dispensados", "motivos", "aprendidos", "config", "velocidades"];
+async function importarArquivo(ev) {
+  const f = ev.target.files?.[0]; ev.target.value = "";
+  if (!f) return;
+  try {
+    const j = JSON.parse(await f.text());
+    if (!j?.assistenteNogmix || !j.dados) throw new Error("arquivo não é um backup do Assistente");
+    const n = j.dados, a = await chrome.storage.local.get(CHAVES_BKP);
+    const vel = a.velocidades || {}, nv = n.velocidades || {};
+    for (const [k, v] of Object.entries(nv)) {
+      if (k === "max") { vel.max = vel.max || {}; for (const [dia, pl] of Object.entries(v || {})) vel.max[dia] = { ...pl, ...(vel.max[dia] || {}) }; }
+      else if (v && typeof v === "object") { vel[k] = vel[k] || {}; for (const [pl, l] of Object.entries(v)) if (!vel[k][pl] || (Array.isArray(l) && l.length > vel[k][pl].length)) vel[k][pl] = l; }
+    }
+    const chave = (x) => `${(+x.lat).toFixed(4)},${(+x.lon).toFixed(4)},${x.tipo}`;
+    const apr = [...(a.aprendidos || [])]; const tem = new Set(apr.map(chave));
+    for (const x of n.aprendidos || []) if (!tem.has(chave(x))) { apr.push(x); tem.add(chave(x)); }
+    await chrome.storage.local.set({
+      dispensados: [...new Set([...(a.dispensados || []), ...(n.dispensados || [])])],
+      motivos: { ...(n.motivos || {}), ...(a.motivos || {}) },
+      aprendidos: apr,
+      config: a.config || n.config,
+      velocidades: vel,
+    });
+    if (!a.config && n.config) await chrome.runtime.sendMessage({ tipo: "reagendar" });
+    $("c_bkp").textContent = `Backup de ${new Date(j.em).toLocaleString("pt-BR")} restaurado.`;
+    await carregar();
+  } catch (e) { $("c_bkp").textContent = "Erro: " + e.message; }
+}
+
+document.addEventListener("click", async (ev) => {
+  const b = ev.target.closest("[data-aba],[data-acao]");
+  if (!b) return;
+  if (b.dataset.aba) { aba = localStorage.aba = b.dataset.aba; vistasAoAbrir = null; chaveNoticias = ""; if (E) renderNoticias({ ...PADRAO, ...(S.config || {}) }); marcarVistas(); nav(); return; }
+  const acao = b.dataset.acao;
+  if (LEITURA && ["dispensar", "restaurar", "esquecer", "salvarConfig", "importarDados"].includes(acao)) return;
+  if (acao === "virarPrincipal") return virarPrincipal();
+  if (acao === "atualizarOnline") return online.versao && !maior(online.versao, chrome.runtime.getManifest().version) && (await idb(false, null, "extPasta").catch(() => null)) ? (online.msg = "Já está na versão mais nova.", renderOnline()) : atualizarOnline(false);
+  if (acao === "escolherPastaExt") return atualizarOnline(true);
+  if (acao === "permitirGravar") { await gravarCompartilhado(true); return carregar(); }
+  if (acao === "dispensar" || acao === "restaurar") {
+    const { dispensados = [] } = await chrome.storage.local.get("dispensados");
+    const s = new Set(dispensados);
+    acao === "dispensar" ? s.add(b.dataset.id) : s.delete(b.dataset.id);
+    const campo = document.querySelector(`[data-motivo="${CSS.escape(b.dataset.id)}"]`);
+    const { motivos = {} } = await chrome.storage.local.get("motivos");
+    if (acao === "dispensar" && campo?.value.trim()) {
+      motivos[b.dataset.id] = campo.value.trim();
+      const item = [...(E?.paradas || []), ...(E?.desvios || [])].find((x) => x.id === b.dataset.id);
+      const { aprendidos = [] } = await chrome.storage.local.get("aprendidos");
+      await chrome.storage.local.set({ aprendidos: aprender(aprendidos, item, campo.value) });
+    }
+    if (acao === "restaurar") delete motivos[b.dataset.id];
+    if (campo) campo.blur();
+    await chrome.storage.local.set({ dispensados: [...s], motivos });
+  } else if (acao === "exportarDados") {
+    const d = await chrome.storage.local.get(CHAVES_BKP);
+    const url = URL.createObjectURL(new Blob([JSON.stringify({ assistenteNogmix: 1, em: new Date().toISOString(), dados: d })], { type: "application/json" }));
+    const a = Object.assign(document.createElement("a"), { href: url, download: `backup-assistente-nogmix-${new Date().toISOString().slice(0, 10)}.json` });
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 5000);
+    $("c_bkp").textContent = "Backup salvo na pasta Downloads.";
+  } else if (acao === "importarDados") {
+    $("c_arquivo").click();
+  } else if (acao === "esquecer") {
+    const { aprendidos = [] } = await chrome.storage.local.get("aprendidos");
+    aprendidos.splice(+b.dataset.i, 1);
+    await chrome.storage.local.set({ aprendidos });
+    await carregar();
+  } else if (acao === "salvarConfig") {
+    const num = (id) => Math.max(1, parseInt($(id).value, 10) || 1);
+    const config = { offlineMin: num("c_offlineMin"), falhasConhecidas: $("c_falhasConhecidas").value, contas: $("c_contas").value,
+      horasNoticias: num("c_horasNoticias"), minVeiculos: num("c_minVeiculos"), minHistorico: num("c_minHistorico"), minNoticias: Math.max(2, num("c_minNoticias")) };
+    await chrome.storage.local.set({ config });
+    await chrome.runtime.sendMessage({ tipo: "reagendar" });
+    $("c_msg").textContent = "Salvo.";
+  } else if (acao === "atualizarMapa") {
+    if (atualizandoMapa) return;
+    atualizandoMapa = true; renderParadas(); renderDesvios();
+    try { await chrome.runtime.sendMessage({ tipo: "atualizarMapa" }); } finally { atualizandoMapa = false; await carregar(); }
+  } else if (acao === "coletarAgora") {
+    $("c_msg").textContent = "Atualizando…";
+    await chrome.runtime.sendMessage({ tipo: "coletarAgora" });
+    $("c_msg").textContent = "Atualizado.";
+  }
+});
+// ---------------- Paradas (30 em 30 min) ----------------
+// em ordem de horário: quem parou primeiro (mais tempo parado) no topo
+function tabelaParadas(titulo, itens, linha, vazio) {
+  itens = [...itens].sort((a, b) => a.inicio.localeCompare(b.inicio) || a.veiculo.localeCompare(b.veiculo));
+  return `<h2>${titulo} <span class="mut">${itens.length}</span></h2>` + (itens.length
+    ? `<table><tr><th>Veículo</th><th>Parado</th><th>Horário</th><th>Local</th><th></th><th></th></tr>${itens.map(linha).join("")}</table>`
+    : `<div class="vazio">${vazio}</div>`);
+}
+function renderParadas() {
+  if (document.activeElement?.classList.contains("motivo")) return; // não apaga o motivo que está sendo digitado
+  const motivos = S.motivos || {};
+  const lista = E.paradas.filter((p) => filtros.verDispP || !p.dispensado);
+  const linha = (p) => `<tr class="${p.dispensado ? "dim" : p.nivel}"><td><b>${esc(p.veiculo)}</b></td>
+    <td><span class="tag ${p.nivel === "perigo" ? "red" : "yel"}">${p.degrauTxt}</span>${p.ativa ? ' <span class="tag">parado agora</span>' : ""}</td>
+    <td>${p.inicio}${p.fim ? " às " + p.fim + (p.min ? ` <b>(${Math.floor(p.min / 60) ? Math.floor(p.min / 60) + "h" + String(p.min % 60).padStart(2, "0") + "m" : p.min + "m"})</b>` : "") : ""}</td><td>${esc(p.local || p.areas || "").replace(/\n/g, "<br>")}${p.aprendido ? ` <span class="tag">📘 ${esc(p.aprendido)}</span>` : ""}</td><td><a href="${p.mapa}" target="_blank">mapa</a></td>
+    <td style="white-space:nowrap">${p.dispensado ? `<span class="mut">${esc(motivos[p.id] || (p.auto ? "aprendido" : "sem motivo"))}</span> ${p.auto ? "" : botaoDisp(p.id, true)}`
+      : LEITURA ? "" : `<input class="motivo" data-motivo="${esc(p.id)}" placeholder="motivo (opcional)"> <button class="mini" data-acao="dispensar" data-id="${esc(p.id)}">Remover</button>`}${p.complexa ? ' <span class="complexa">rota complexa</span>' : ""}</td></tr>`;
+  $("paradas").innerHTML = `<div class="filtros">${botaoAtualizar()} <label><input type="checkbox" data-filtro="verDispP" ${filtros.verDispP ? "checked" : ""}> mostrar removidas</label>
+    <span class="mut">Paradas de 30 min ou mais fora da base e de oficinas, contadas de 30 em 30 min (amarelo = 30 min, vermelho = 1h ou mais).</span></div>
+    ${tabelaParadas("Parados agora", lista.filter((p) => p.ativa), linha, "Nenhum carro parado há 30 min ou mais agora.")}
+    ${tabelaParadas("Já saíram", lista.filter((p) => !p.ativa), linha, "Nenhuma parada longa encerrada hoje.")}`;
+}
+
+// ---------------- Desvios de rota ----------------
+function renderDesvios() {
+  if (document.activeElement?.classList.contains("motivo")) return;
+  const motivos = S.motivos || {};
+  const lista = (E.desvios || []).filter((p) => filtros.verDispD || !p.dispensado);
+  const complexas = Object.entries(E.rotas || {}).filter(([, r]) => r.complexa).map(([v, r]) => `${v} (${r.regiao})`);
+  const linha = (p) => `<tr class="${p.dispensado ? "dim" : p.complexa ? "atencao" : "perigo"}"><td><b>${esc(p.veiculo)}</b></td><td>${p.hora}</td>
+    <td>${p.tipo === "comunidade" ? '<span class="tag red">comunidade</span>' : p.tipo === "regiao" ? '<span class="tag red">desvio de trajeto</span>' : '<span class="tag yel">parada longe de cliente</span>'}${p.ativa ? ' <span class="tag">agora</span>' : ""}</td>
+    <td>${esc(p.texto)}${p.aprendido ? ` <span class="tag">📘 ${esc(p.aprendido)}</span>` : ""}${p.complexa ? ' <span class="tag">rota complexa: avaliar com cuidado</span>' : ""}</td><td><a href="${p.mapa}" target="_blank">mapa</a></td>
+    <td>${p.dispensado ? `<span class="mut">${esc(motivos[p.id] || (p.auto ? "aprendido" : "sem motivo"))}</span> ${p.auto ? "" : botaoDisp(p.id, true)}`
+      : LEITURA ? "" : `<input class="motivo" data-motivo="${esc(p.id)}" placeholder="motivo (opcional)"> <button class="mini" data-acao="dispensar" data-id="${esc(p.id)}">Remover</button>`}</td></tr>`;
+  $("desvios").innerHTML = `<div class="filtros">${botaoAtualizar()} <label><input type="checkbox" data-filtro="verDispD" ${filtros.verDispD ? "checked" : ""}> mostrar removidos</label>
+    <span class="mut">Usa os clientes (bolinhas) e os STOPs do Acompanhamento de Serviço. Paradas de 20 min ou mais a mais de 1 km de qualquer cliente do carro (fora da base e arredores, oficina, posto e lava-jato). Desvios de trajeto: o dia é dividido em trechos (cliente → próximo cliente, último cliente → base). Caminhos alternativos são normais; só marca quando o carro sai do caminho pelas ruas e para 20 min ou mais fora dele, ou segue no sentido contrário ao destino. Comunidade: entrou numa área do mapa das facções (fora do caminho ou parando lá dentro), sem ser para entregar a um cliente que fica lá. Atualiza a cada 10 min.</span></div>
+    ${complexas.length ? `<div class="aviso" style="border-color:#555">Rotas complexas (muitas paradas em área urbana pequena, desvio difícil de avaliar): ${complexas.map(esc).join(", ")}</div>` : ""}
+    ${lista.length ? `<table><tr><th>Veículo</th><th>Hora</th><th>Tipo</th><th>Detalhe</th><th></th><th></th></tr>${lista.map(linha).join("")}</table>` : '<div class="vazio">Nenhum desvio hoje.</div>'}`;
+}
+
+// ---------------- Veículos com filtros no cabeçalho (estilo Excel) ----------------
+const RAST_TODOS = ["PRIMÁRIO", "SEC", "GUARDIAN"];
+let fv = JSON.parse(localStorage.filtrosVeic2 || "null") || { veic: [], rast: [], area: [], ordem: ["com", "desc"] };
+let popCol = null, popBusca = "";
+const areaDe = (v) => v.bairro || v.areas || "(sem informação)";
+function salvarFv() { localStorage.filtrosVeic2 = JSON.stringify(fv); }
+
+// maior velocidade de hoje (lida a cada minuto da tela de veículos)
+// (junta com os registros acima de 100 km/h do dia, que começaram antes da coluna existir)
+const velMaxDe = (placa) => {
+  const dia = diaISO(new Date());
+  let m = S.velocidades?.max?.[dia]?.[placa] || null;
+  for (const [h, k] of S.velocidades?.[dia]?.[placa] || []) if (!m || k > m[0]) m = [k, h];
+  return m;
+};
+// uma linha por placa: o primário; se ele estiver sem sinal ou parado, o secundário (SEC/Guardian) que estiver andando.
+// Se nenhum estiver andando, fica o primário (parado no cliente, sem sinal etc.). Só carro sem cliente fica de fora.
+let foraDaLista = [];
+function umPorPlaca(veics) {
+  const grupos = new Map();
+  for (const v of veics) (grupos.get(v.veiculo) || grupos.set(v.veiculo, []).get(v.veiculo)).push(v);
+  const out = []; foraDaLista = [];
+  const andando = (v) => !v.offline && v.kmh > 3;
+  for (const [placa, vs] of grupos) {
+    const prim = vs.find((v) => v.rastreador === "PRIMÁRIO") || vs[0];
+    if (andando(prim)) { out.push(prim); continue; }
+    const sec = vs.find((v) => v !== prim && andando(v));
+    out.push(sec || prim); // todo carro em rota (com cliente) fica na lista
+  }
+  return out;
+}
+function renderVeiculos(cfg) {
+  if (!$("fv_tab")) $("veiculos").innerHTML = `<div class="mut" style="margin-bottom:8px">Clique em ▾ no nome da coluna para filtrar ou ordenar. Sem sinal = mais de ${cfg.offlineMin} min.</div><div id="fv_tab"></div><div id="fv_pop" class="pop"></div>`;
+  const passa = (v, ignorar) => (ignorar === "veic" || !fv.veic.length || fv.veic.includes(v.veiculo))
+    && (ignorar === "rast" || !fv.rast.length || fv.rast.includes(v.rastreador))
+    && (ignorar === "area" || !fv.area.length || fv.area.includes(areaDe(v)));
+  const [col, dir] = fv.ordem, s = dir === "asc" ? 1 : -1;
+  const chave = { com: (v) => v.offlineMin ?? 1e9, vel: (v) => v.kmh, vmax: (v) => velMaxDe(v.veiculo)?.[0] ?? -1, parado: (v) => v.paradoMin ?? -1 }[col] || ((v) => v.offlineMin ?? 1e9);
+  const lista = umPorPlaca(E.veiculos).filter((v) => passa(v)).sort((a, b) => s * (chave(a) - chave(b)) || (a.veiculo + a.rastreador).localeCompare(b.veiculo + b.rastreador));
+  const ativo = { veic: fv.veic.length, rast: fv.rast.length, area: fv.area.length, com: col === "com", vel: col === "vel", vmax: col === "vmax", parado: col === "parado" };
+  const th = (id, nome) => `<th><button class="thf ${ativo[id] ? "on" : ""}" data-col="${id}">${nome} ▾</button></th>`;
+  const lv = (v) => `<tr class="${v.offline ? (v.rastreador === "PRIMÁRIO" ? "perigo" : "atencao") : ""}"><td><a href="#" class="placa" data-vel="${esc(v.veiculo)}" title="Histórico de velocidade"><b>${esc(v.veiculo)}</b></a></td><td>${v.rastreador}</td>
+    <td>${v.offline ? `<b>${v.offlineTxt}</b>` : '<span class="mut">online</span>'}</td><td>${v.dataCom}</td>
+    <td>${v.naBase ? '<span class="tag">base</span>' : v.naOficina ? '<span class="tag">oficina</span>' : v.paradoTxt ? `<b>${v.paradoTxt}</b>` : ""}</td>
+    <td>${esc(areaDe(v))}</td><td>${v.kmh} km/h</td>
+    <td>${(() => { const m = velMaxDe(v.veiculo); return m ? `<a href="#" data-vel="${esc(v.veiculo)}" class="${m[0] > 100 ? "vmax-alta" : ""}">${m[0]} km/h <span class="mut">${m[1]}</span></a>` : '<span class="mut">—</span>'; })()}</td>
+    <td>${v.lat ? `<a target="_blank" href="https://www.google.com/maps?q=${esc(v.lat).replace(",", ".")},${esc(v.lon).replace(",", ".")}">mapa</a>` : ""}</td></tr>`;
+  $("fv_tab").innerHTML = `<table><tr>${th("veic", "Veículo")}${th("rast", "Rastreador")}<th>Sinal</th>${th("com", "Última comunicação")}${th("parado", "Parado há")}${th("area", "Área atual")}${th("vel", "Vel.")}${th("vmax", "Vel. histórica")}<th></th></tr>
+    ${lista.map(lv).join("") || '<tr><td colspan="9" class="vazio">Nenhum veículo com esses filtros.</td></tr>'}</table>
+    ${foraDaLista.length ? `<div class="mut" style="margin-top:6px">Fora da lista (primário e secundário sem sinal ou parados): ${foraDaLista.map(esc).join(", ")}</div>` : ""}
+    <div class="mut" style="margin-top:6px">${lista.length} carros em rota ${fv.veic.length + fv.rast.length + fv.area.length ? '· <button class="mini" data-limpar-fv="1">Limpar filtros</button>' : ""}</div>`;
+  if (popCol && !$("fv_pop").dataset.aberto) desenharPop();
+}
+
+function desenharPop() {
+  const pop = $("fv_pop"), b = document.querySelector(`.thf[data-col="${popCol}"]`);
+  if (!b) { fecharPop(); return; }
+  const r = b.getBoundingClientRect();
+  pop.style.left = Math.min(r.left + window.scrollX, window.innerWidth - 300) + "px";
+  pop.style.top = r.bottom + window.scrollY + 4 + "px";
+  const ord = (c, a, d) => `<button class="mini ${fv.ordem[0] === c && fv.ordem[1] === "desc" ? "on" : ""}" data-ordem="${c}:desc">${d}</button>
+    <button class="mini ${fv.ordem[0] === c && fv.ordem[1] === "asc" ? "on" : ""}" data-ordem="${c}:asc">${a}</button>`;
+  let html = "";
+  if (popCol === "com") html = `<b>Última comunicação</b><div class="ops">${ord("com", "Mais recente primeiro", "Mais tempo sem comunicar primeiro")}</div>`;
+  else if (popCol === "vel") html = `<b>Velocidade</b><div class="ops">${ord("vel", "Menor → maior", "Maior → menor")}</div>`;
+  else if (popCol === "vmax") html = `<b>Vel. histórica (maior de hoje)</b><div class="ops">${ord("vmax", "Menor → maior", "Maior → menor")}</div>`;
+  else if (popCol === "parado") html = `<b>Parado há</b><div class="ops">${ord("parado", "Menos tempo primeiro", "Mais tempo primeiro")}</div>`;
+  else {
+    const campo = popCol, valor = { veic: (v) => v.veiculo, rast: (v) => v.rastreador, area: areaDe }[campo];
+    const todos = [...new Set(E.veiculos.map(valor))].sort();
+    const marcados = new Set(fv[campo].length ? fv[campo] : todos);
+    const vis = todos.filter((x) => !popBusca || x.toUpperCase().includes(popBusca.toUpperCase()));
+    html = `<b>${{ veic: "Veículo", rast: "Rastreador", area: "Área atual" }[campo]}</b>
+      <input id="pop_busca" placeholder="Pesquisar" value="${esc(popBusca)}">
+      <label class="lin"><input type="checkbox" data-pop-todos="1" ${vis.every((x) => marcados.has(x)) ? "checked" : ""}> (Selecionar tudo)</label>
+      <div class="lista">${vis.map((x) => `<label class="lin"><input type="checkbox" data-pop-val="${esc(x)}" ${marcados.has(x) ? "checked" : ""}> ${esc(x)}</label>`).join("")}</div>
+      <div class="ops"><button class="mini" data-pop-ok="1">OK</button> <button class="mini" data-pop-limpar="1">Limpar filtro</button></div>`;
+  }
+  pop.innerHTML = html;
+  pop.dataset.aberto = "1";
+  pop.classList.add("on");
+}
+function fecharPop() { popCol = null; popBusca = ""; const p = $("fv_pop"); if (p) { p.classList.remove("on"); p.innerHTML = ""; delete p.dataset.aberto; } }
+function redesenharVeic() { salvarFv(); renderVeiculos({ ...PADRAO, ...(S.config || {}) }); }
+
+document.addEventListener("click", (ev) => {
+  const t = ev.target;
+  const th = t.closest(".thf");
+  if (th) { const c = th.dataset.col; fecharPop(); if (c !== popColAnterior) { popCol = c; desenharPop(); } popColAnterior = popCol; return; }
+  if (t.closest("[data-limpar-fv]")) { fv.veic = []; fv.rast = []; fv.area = []; fecharPop(); redesenharVeic(); return; }
+  const pop = t.closest("#fv_pop");
+  if (!pop) { if (popCol) { fecharPop(); popColAnterior = null; } return; }
+  const o = t.closest("[data-ordem]");
+  if (o) { fv.ordem = o.dataset.ordem.split(":"); fecharPop(); popColAnterior = null; redesenharVeic(); return; }
+  if (t.closest("[data-pop-todos]")) { pop.querySelectorAll("[data-pop-val]").forEach((c) => (c.checked = t.checked)); return; }
+  if (t.closest("[data-pop-limpar]")) { fv[popCol] = []; fecharPop(); popColAnterior = null; redesenharVeic(); return; }
+  if (t.closest("[data-pop-ok]")) {
+    const campo = popCol, valor = { veic: (v) => v.veiculo, rast: (v) => v.rastreador, area: areaDe }[campo];
+    const todos = [...new Set(E.veiculos.map(valor))];
+    const marcados = new Set(fv[campo].length ? fv[campo] : todos);
+    pop.querySelectorAll("[data-pop-val]").forEach((c) => (c.checked ? marcados.add(c.dataset.popVal) : marcados.delete(c.dataset.popVal)));
+    fv[campo] = marcados.size === todos.length ? [] : [...marcados];
+    fecharPop(); popColAnterior = null; redesenharVeic();
+  }
+});
+let popColAnterior = null;
+document.addEventListener("input", (ev) => {
+  if (ev.target.id === "pop_busca") {
+    popBusca = ev.target.value; const pos = ev.target.selectionStart;
+    delete $("fv_pop").dataset.aberto; desenharPop();
+    const i = $("pop_busca"); i.focus(); i.setSelectionRange(pos, pos);
+  }
+});
+
+function htmlMidias(n) {
+  if (!n.midias?.length) return n.midia ? `<div class="midias"><a class="semprevia" href="${esc(n.url)}" target="_blank">${n.midia === "vídeo" ? "▶ vídeo" : "📷 foto"} (abrir no X)</a></div>` : "";
+  return `<div class="midias">${n.midias.map((m) => m.tipo === "foto"
+    ? `<button class="mid" data-ver="foto" data-src="${esc(m.grande || m.src)}" data-post="${esc(n.url)}"><img loading="lazy" src="${esc(m.src)}"></button>`
+    : `<button class="mid video" data-ver="video" data-src="${esc(m.src)}" data-post="${esc(n.url)}"><img loading="lazy" src="${esc(m.poster)}"><span>▶</span></button>`).join("")}</div>`;
+}
+
+// Visualizador: clicar na miniatura abre a foto ou o vídeo grande na própria página.
+function abrirVisualizador(tipo, src, post) {
+  const v = $("visualizador");
+  if (tipo === "video" && !src) { window.open(post, "_blank"); return; }
+  v.innerHTML = `<div class="fundo" data-fechar="1"></div><div class="caixa">
+    ${tipo === "foto" ? `<img src="${esc(src)}">` : `<video src="${esc(src)}" controls autoplay playsinline></video>`}
+    <div class="rodape"><a href="${esc(post)}" target="_blank">abrir no X</a> <button class="mini" data-fechar="1">Fechar (Esc)</button></div></div>`;
+  v.classList.add("on");
+  const vid = v.querySelector("video");
+  if (vid) vid.onerror = () => { fecharVisualizador(); window.open(post, "_blank"); };
+}
+function fecharVisualizador() { const v = $("visualizador"); v.classList.remove("on"); v.innerHTML = ""; }
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { fecharVisualizador(); $("velPop")?.classList.remove("on"); }
+  // Enter no motivo = Remover (a linha some; volta em branco no próximo degrau de 30 min)
+  if (e.key === "Enter" && e.target.classList?.contains("motivo")) {
+    e.preventDefault();
+    document.querySelector(`[data-acao="dispensar"][data-id="${CSS.escape(e.target.dataset.motivo)}"]`)?.click();
+  }
+});
+
+// ---------------- Histórico de velocidade (acima de 100 km/h) ----------------
+const diaISO = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+let velPlaca = "", velDia = "";
+function renderVel() {
+  let pop = $("velPop");
+  if (!pop) { pop = Object.assign(document.createElement("div"), { id: "velPop" }); document.body.appendChild(pop); }
+  const hist = S.velocidades || {};
+  const lista = hist[velDia]?.[velPlaca] || [];
+  const dias = Object.keys(hist).filter((d) => d !== "max" && hist[d][velPlaca]?.length).sort().reverse();
+  const br = (d) => d.split("-").reverse().slice(0, 2).join("/");
+  pop.innerHTML = `<div class="fundo" data-velfechar="1"></div><div class="caixa">
+    <div class="topo"><b>${esc(velPlaca)}</b> · velocidades acima de 100 km/h <button class="mini" data-velfechar="1" style="margin-left:auto">Fechar</button></div>
+    <label>Dia: <input type="date" id="velDia" value="${velDia}" max="${diaISO(new Date())}"></label>
+    ${dias.length ? `<div class="mut" style="margin:6px 0">Dias com registro: ${dias.slice(0, 20).map((d) => `<button class="mini" data-veldia="${d}">${br(d)}</button>`).join(" ")}</div>` : ""}
+    ${lista.length ? `<table><tr><th>Hora</th><th>Velocidade</th><th>Local</th><th></th></tr>${lista.map(([h, k, la, lo]) => `<tr class="${k >= 120 ? "perigo" : "atencao"}"><td>${h}</td><td><b>${k} km/h</b></td><td>${esc(localDe(la, lo) || "")}</td>
+      <td><a target="_blank" href="https://www.google.com/maps?q=${la},${lo}">mapa</a></td></tr>`).join("")}</table>` : '<div class="vazio">Nenhuma velocidade acima de 100 km/h neste dia.</div>'}
+    <div class="mut" style="margin-top:6px">Lido da tela de veículos do Unitrac a cada minuto, enquanto o Chrome está aberto.</div></div>`;
+  pop.classList.add("on");
+}
+document.addEventListener("click", (e) => {
+  const a = e.target.closest("[data-vel]");
+  if (a) { e.preventDefault(); velPlaca = a.dataset.vel; velDia = diaISO(new Date()); renderVel(); return; }
+  const d = e.target.closest("[data-veldia]");
+  if (d) { velDia = d.dataset.veldia; renderVel(); return; }
+  if (e.target.closest("[data-velfechar]")) $("velPop")?.classList.remove("on");
+});
+document.addEventListener("change", (e) => { if (e.target.id === "velDia") { velDia = e.target.value || diaISO(new Date()); renderVel(); } });
+
+// notícias já vistas: guardadas ao abrir a aba Notícias; em vermelho só as que chegaram depois
+let vistas = new Set(JSON.parse(localStorage.noticiasVistas || "[]"));
+let vistasAoAbrir = null;
+function marcarVistas() {
+  if (aba !== "noticias" || !E) return;
+  if (!vistasAoAbrir) vistasAoAbrir = new Set(vistas);
+  let mudou = false;
+  for (const n of E.noticias) if (!vistas.has(n.id)) { vistas.add(n.id); mudou = true; }
+  if (mudou) localStorage.noticiasVistas = JSON.stringify([...vistas].slice(-3000));
+}
+const noticiaNova = (n) => !(vistasAoAbrir || vistas).has(n.id);
+function renderNoticias(cfg) {
+  const tipo = TIPOS.find((t) => t[0] === filtros.cat) || TIPOS[0];
+  const todas = E.noticias.filter((n) => (filtros.verDispN || !n.dispensado) && (!filtros.soAlta || n.alta));
+  const contar = (t) => t[2] ? todas.filter((n) => n.categorias.some((c) => t[2].includes(c))).length : todas.length;
+  const nts = tipo[2] ? todas.filter((n) => n.categorias.some((c) => tipo[2].includes(c))) : todas;
+  const paginas = Math.max(1, Math.ceil(nts.length / POR_PAGINA));
+  filtros.pag = Math.min(Math.max(1, filtros.pag), paginas);
+  const pag = nts.slice((filtros.pag - 1) * POR_PAGINA, filtros.pag * POR_PAGINA);
+  // só redesenha se mudou algo (para não interromper um vídeo que está tocando)
+  const chave = JSON.stringify([filtros, TIPOS.map(contar), pag.map((n) => [n.id, n.dispensado, n.cercas, n.local, n.midias, noticiaNova(n)])]);
+  if (chave === chaveNoticias) return;
+  chaveNoticias = chave;
+  const paginador = paginas > 1 ? `<div class="paginas">
+      <button class="mini" data-pag="${filtros.pag - 1}" ${filtros.pag === 1 ? "disabled" : ""}>‹ Anteriores</button>
+      <span>Página ${filtros.pag} de ${paginas}</span>
+      <button class="mini" data-pag="${filtros.pag + 1}" ${filtros.pag === paginas ? "disabled" : ""}>Próximas ›</button></div>` : "";
+  $("noticias").innerHTML = `<div class="tipos">${TIPOS.map((t) => `<button data-cat="${t[0]}" class="${t[0] === tipo[0] ? "on" : ""}">${t[1]} <span class="mut">${contar(t)}</span></button>`).join("")}</div>
+    <div class="filtros"><label><input type="checkbox" data-filtro="verDispN" ${filtros.verDispN ? "checked" : ""}> mostrar removidas</label>
+    <label><input type="checkbox" data-filtro="soAlta" ${filtros.soAlta ? "checked" : ""}> só importantes</label>
+    <span class="mut">Últimas ${cfg.horasNoticias} h das contas do X. Atualiza a cada ${cfg.minNoticias} min.</span></div>
+    ${pag.map((n) => `<div class="noticia ${noticiaNova(n) ? "alta nova" : ""} ${n.dispensado ? "dim" : ""}">
+      <div class="cab"><b>@${esc(n.conta)}</b> ${n.data} ${n.categorias.map((c) => `<span class="tag ${/Tiroteio|Roubo/.test(c) ? "red" : /Trânsito|Acidente/.test(c) ? "yel" : "blu"}">${c}</span>`).join("")}
+      ${n.cercas.length ? `<span class="tag red">📍 ${n.cercas.map(esc).join(", ")}</span>` : ""}
+      <span class="acoes"><a href="${esc(n.url)}" target="_blank">abrir no X</a> ${botaoDisp("noticia:" + n.id, n.dispensado)}</span></div>
+      <div class="local">📍 ${n.local?.length ? n.local.map(esc).join(" · ") : '<span class="mut">local não informado</span>'}</div>
+      <div>${esc(n.texto)}</div>${htmlMidias(n)}</div>`).join("") || '<div class="vazio">Nada relevante nas últimas horas.</div>'}
+    ${paginador}`;
+}
+
+document.addEventListener("click", (ev) => {
+  const vz = ev.target.closest("[data-ver],[data-fechar]");
+  if (vz) { if (vz.dataset.fechar) fecharVisualizador(); else abrirVisualizador(vz.dataset.ver, vz.dataset.src, vz.dataset.post); return; }
+  const b = ev.target.closest("[data-cat],[data-pag]");
+  if (!b) return;
+  if (b.dataset.cat) { filtros.cat = b.dataset.cat; filtros.pag = 1; }
+  else { filtros.pag = Number(b.dataset.pag); }
+  renderNoticias({ ...PADRAO, ...(S.config || {}) });
+  if (b.dataset.pag) $("noticias").scrollIntoView({ block: "start" });
+});
+document.addEventListener("change", (ev) => {
+  const f = ev.target.dataset?.filtro;
+  if (f) { filtros[f] = ev.target.checked; filtros.pag = 1; carregar(); }
+});
+chrome.storage.onChanged.addListener(() => carregar());
+setInterval(carregar, 30000); // atualiza os tempos offline
+carregar();
