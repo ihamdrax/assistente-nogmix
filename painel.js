@@ -516,9 +516,13 @@ function abrirVisualizador(tipo, src, post) {
   if (vid) vid.onerror = () => { fecharVisualizador(); window.open(post, "_blank"); };
 }
 function fecharVisualizador() { const v = $("visualizador"); v.classList.remove("on"); v.innerHTML = ""; }
-document.addEventListener("keydown", (ev) => {
-  if (ev.key !== "Enter" || !ev.target.classList?.contains("entIn")) return;
-  ev.target.nextElementSibling?.click();
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { fecharVisualizador(); $("velPop")?.classList.remove("on"); }
+  // Enter no motivo = Remover (a linha some; volta em branco no próximo degrau de 30 min)
+  if (e.key === "Enter" && e.target.classList?.contains("motivo")) {
+    e.preventDefault();
+    document.querySelector(`[data-acao="dispensar"][data-id="${CSS.escape(e.target.dataset.motivo)}"]`)?.click();
+  }
 });
 
 // ---------------- Histórico de velocidade (acima de 100 km/h) ----------------
@@ -787,9 +791,7 @@ async function acaoEntregas(acao, b) {
 }
 document.addEventListener("keydown", (ev) => {
   if (ev.key !== "Enter" || !ev.target.classList?.contains("entIn")) return;
-  const b = ev.target.classList.contains("obsEnt") ? document.querySelector(`[data-acao="salvarObs"][data-c15="${CSS.escape(ev.target.dataset.c15)}"]`)
-    : ev.target.nextElementSibling;
-  if (b) b.click();
+  ev.target.nextElementSibling?.click();
 });
 
 chrome.storage.onChanged.addListener(() => carregar());
