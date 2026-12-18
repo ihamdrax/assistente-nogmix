@@ -5,6 +5,7 @@ import { PADRAO, montarEstado, atualizarRastros, registrarVelocidades } from "./
 import { CERCAS, CERCAS_INFO } from "./cercas.js";
 import { contextoMapa, trechosDoVeiculo } from "./trechos.js";
 import { KML_FACCOES, lerKmlComunidades } from "./comunidades.js";
+import { lerHistorico, lerRealizacao, dataGps, montarEntregas } from "./entregas.js";
 
 
 async function cfg() {
@@ -90,7 +91,9 @@ async function coletar(nome) {
     } else if (nome === "historico") {
       await salvar({ historico: await lerGrade("historico") }, ["historico"]);
     } else if (nome === "mapa") {
-      await salvar({ mapa: await lerMapa() }, ["mapa"]);
+      const mapa = await lerMapa();
+      await salvar({ mapa }, ["mapa"]);
+      try { await atualizarEntregas(mapa); } catch (e) { await registrarErro("entregas", String(e.message || e)); }
     } else if (nome === "noticias") {
       await salvar({ posts: await lerNoticias() }, ["noticias"]);
     }
@@ -355,7 +358,7 @@ async function MAPA_DADOS(veics, codUsuario, p4, p5, codigosCercas) {
   const agoraP = new Date(), horasHoje = Math.max(1, Math.ceil((agoraP - new Date(agoraP.toDateString())) / 3600000)); // rastro só de hoje
   const xml = await (await fetch(`${DL}/servicos?p1=${veics.map((v) => v.id).join(",")}&p2=${encodeURIComponent(codUsuario)}&p3=0&p4=${encodeURIComponent(p4)}&p5=${encodeURIComponent(p5)}`)).text();
   out.clientes = tags(xml, "marker").map((m) => ({ veicId: campo(m, "c0"), veiculo: campo(m, "c1"), codigo: campo(m, "c10"), nome: campo(m, "c11"),
-    lat: +campo(m, "c12"), lon: +campo(m, "c13"), raio: +campo(m, "c14") || 100, situacao: campo(m, "c16") })).filter((x) => x.codigo && x.lat);
+    lat: +campo(m, "c12"), lon: +campo(m, "c13"), raio: +campo(m, "c14") || 100, situacao: campo(m, "c16"), c15: campo(m, "c15") })).filter((x) => x.codigo && x.lat);
   const comCliente = new Set(out.clientes.map((c) => c.veicId));
   const alvo = veics.filter((v) => !/SECUND/i.test(v.grupo) && (/NOGMIX/i.test(v.empresa) || comCliente.has(v.id)));
   for (let i = 0; i < alvo.length; i += 6) {
@@ -456,4 +459,39 @@ async function rotasDosTrechos(mapa) {
   await chrome.storage.local.set({ rotasTrecho });
   await chrome.storage.local.remove("rotasOsrm");
   return rotasTrecho.rotas;
+}
+
+// ENTREGAS: Histórico de Posições (datalayer /history, o mesmo do botão MAPA do Histórico) + Data Realização dos clientes.
+// Busca só o que falta desde a última leitura. Somente leitura.
+const doisD = (n) => String(n).padStart(2, "0");
+const isoLocal = (d) => `${d.getFullYear()}-${doisD(d.getMonth() + 1)}-${doisD(d.getDate())} ${doisD(d.getHours())}:${doisD(d.getMinutes())}:${doisD(d.getSeconds())}`;
+async function atualizarEntregas(mapa) {
+  const agora = new Date(), dia0 = +new Date(agora.toDateString());
+  let { posicoes, realizacoes } = await chrome.storage.local.get(["posicoes", "realizacoes"]);
+  if (posicoes?.dia !== dia0) posicoes = { dia: dia0, carros: {} };
+  if (realizacoes?.dia !== dia0) realizacoes = { dia: dia0, por: {} };
+  const veics = [...new Set((mapa.clientes || []).map((c) => c.veicId))];
+  for (let i = 0; i < veics.length; i += 6) {
+    await Promise.all(veics.slice(i, i + 6).map(async (id) => {
+      const atual = posicoes.carros[id] || { pts: [] };
+      const ult = atual.pts.length ? atual.pts[atual.pts.length - 1][0] : -1;
+      const de = new Date(dia0 + (ult + 1) * 1000);
+      const r = await fetch(`${DL}/history/${id}?p2=${encodeURIComponent(isoLocal(de))}&p3=${encodeURIComponent(isoLocal(agora))}`);
+      if (!r.ok) return;
+      const novos = lerHistorico(await r.text(), dia0).filter((p) => p[0] > ult);
+      atual.pts = atual.pts.concat(novos);
+      posicoes.carros[id] = atual;
+    }));
+  }
+  // Data Realização só de quem o Unitrac já marcou (REALIZADO / PASSAGEM), uma vez por cliente
+  const falta = (mapa.clientes || []).filter((c) => c.c15 && !/PENDENTE/i.test(c.situacao) && !realizacoes.por[c.c15]);
+  for (let i = 0; i < falta.length; i += 8) {
+    await Promise.all(falta.slice(i, i + 8).map(async (c) => {
+      try { const t = lerRealizacao(await (await fetch(`${DL}/infowindow/${c.c15}/2`)).text()); if (dataGps(t)) realizacoes.por[c.c15] = t; } catch {}
+    }));
+  }
+  const entregas = montarEntregas(mapa, posicoes, realizacoes, agora);
+  const { erros = {} } = await chrome.storage.local.get("erros");
+  delete erros.entregas;
+  await chrome.storage.local.set({ posicoes, realizacoes, entregas, erros });
 }

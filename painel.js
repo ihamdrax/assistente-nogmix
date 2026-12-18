@@ -3,7 +3,7 @@ import { CERCAS } from "./cercas.js";
 import { aprender } from "./aprender.js";
 import { localDe } from "./geo.js";
 
-const ABAS = [["resumo", "Resumo"], ["perigo", "Áreas de perigo"], ["alertas", "Alertas do dia"], ["veiculos", "Veículos / Offline"], ["paradas", "Paradas"], ["desvios", "Desvios de rota"], ["noticias", "Notícias"], ["config", "Configurações"]];
+const ABAS = [["resumo", "Resumo"], ["perigo", "Áreas de perigo"], ["alertas", "Alertas do dia"], ["veiculos", "Veículos / Offline"], ["paradas", "Paradas"], ["desvios", "Desvios de rota"], ["entregas", "Entregas"], ["noticias", "Notícias"], ["config", "Configurações"]];
 let aba = localStorage.aba || "resumo";
 let LEITURA = false; // computador só de visualização (registros vêm do computador principal)
 let E = null, S = {}, COM = null; // COM = comunidades (grande: lido só quando muda)
@@ -15,7 +15,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 const $ = (id) => document.getElementById(id);
 
 async function carregar() {
-  S = await chrome.storage.local.get(["brutos", "erros", "coletas", "dispensados", "config", "rastros", "motivos", "aprendidos", "velocidades", "somenteLeitura", "mestre", "compartilhadoEm"]);
+  S = await chrome.storage.local.get(["brutos", "erros", "coletas", "dispensados", "config", "rastros", "motivos", "aprendidos", "velocidades", "somenteLeitura", "mestre", "compartilhadoEm", "entregas"]);
   LEITURA = !!S.somenteLeitura && !S.mestre;
   const cfg = { ...PADRAO, ...(S.config || {}) };
   if (!COM || COM.em !== (await chrome.storage.local.get("comunidadesEm")).comunidadesEm) {
@@ -81,6 +81,7 @@ function render(cfg) {
   renderVeiculos(cfg);
   renderParadas();
   renderDesvios();
+  renderEntregas();
   const diag = $("diag") || Object.assign(document.createElement("div"), { id: "diag", className: "mut" });
   if (!diag.isConnected) { diag.style.marginTop = "24px"; $("config").appendChild(diag); }
   const rv = Object.values(S.rastros?.veic || {});
@@ -265,6 +266,8 @@ document.addEventListener("click", async (ev) => {
   if (!b) return;
   if (b.dataset.aba) { aba = localStorage.aba = b.dataset.aba; vistasAoAbrir = null; chaveNoticias = ""; if (E) renderNoticias({ ...PADRAO, ...(S.config || {}) }); marcarVistas(); nav(); return; }
   const acao = b.dataset.acao;
+  if (acao === "abrirCarro") { const k = b.dataset.id; entAbertos.has(k) ? entAbertos.delete(k) : entAbertos.add(k); return renderEntregas(); }
+  if (acao === "abrirTodos") { const cs = S.entregas?.carros || []; if (entAbertos.size) entAbertos.clear(); else cs.forEach((c) => entAbertos.add(c.veicId)); return renderEntregas(); }
   if (LEITURA && ["dispensar", "restaurar", "esquecer", "salvarConfig", "importarDados"].includes(acao)) return;
   if (acao === "virarPrincipal") return virarPrincipal();
   if (acao === "atualizarOnline") return online.versao && !maior(online.versao, chrome.runtime.getManifest().version) && (await idb(false, null, "extPasta").catch(() => null)) ? (online.msg = "Já está na versão mais nova.", renderOnline()) : atualizarOnline(false);
@@ -579,6 +582,45 @@ document.addEventListener("change", (ev) => {
   const f = ev.target.dataset?.filtro;
   if (f) { filtros[f] = ev.target.checked; filtros.pag = 1; carregar(); }
 });
+// ENTREGAS (dados do Histórico de Posições + Data Realização, calculados no background a cada leitura do mapa)
+const entAbertos = new Set();
+const hhmm = (t) => (t ? new Date(t).toTimeString().slice(0, 5) : "—");
+const durTxt = (m) => (m == null ? "" : m >= 60 ? `${Math.floor(m / 60)}h${String(m % 60).padStart(2, "0")}m` : `${m}m`);
+const ST = { feita: ["grn", "entregue"], provavel: ["blu", "provável"], passou: ["yel", "só passou"], pendente: ["", "pendente"], naofeita: ["red", "não feita"] };
+function renderEntregas() {
+  const el = $("entregas"); if (!el) return;
+  const e = S.entregas;
+  if (!e?.carros?.length) { el.innerHTML = `<div class="filtros">${botaoAtualizar()}</div><div class="vazio">Ainda sem dados de entregas. Eles chegam junto com a leitura do mapa (a cada 10 min) com a aba do Unitrac aberta.</div>`; return; }
+  const linhaCarro = (c) => {
+    const ab = entAbertos.has(c.veicId);
+    const sit = c.retorno ? `<span class="tag">terminou ${hhmm(c.retorno)}</span>` : c.saida ? '<span class="tag blu">em rota</span>' : '<span class="tag yel">não saiu</span>';
+    const cls = c.retorno && c.faltam ? "yel" : "";
+    let h = `<tr class="${cls}" data-acao="abrirCarro" data-id="${esc(c.veicId)}" style="cursor:pointer"><td>${ab ? "▾" : "▸"} <b>${esc(c.placa)}</b></td>
+      <td><b>${c.feitas}</b> de ${c.total}${c.provaveis ? ` <span class="tag blu">+${c.provaveis} prováveis</span>` : ""}</td>
+      <td>${c.faltam ? `<b style="color:var(--yel)">${c.faltam}</b>` : "0"}</td>
+      <td>${hhmm(c.saida)}</td><td>${hhmm(c.primeira)}</td><td>${hhmm(c.ultima)}</td><td>${c.mediaMin != null ? durTxt(c.mediaMin) : "—"}</td><td>${sit}${c.semHistorico ? ' <span class="tag yel">sem histórico</span>' : ""}</td></tr>`;
+    if (ab) h += `<tr><td colspan="8" style="padding:4px 4px 10px 28px"><table>${c.itens.map((x) => {
+      const [cor, txt] = ST[x.st] || ["", x.st];
+      const hora = x.chegada ? `${hhmm(x.chegada)}${x.noLocal ? " → agora" : x.saida ? " às " + hhmm(x.saida) : ""}${x.min != null ? ` (${durTxt(x.min)})` : ""}` : "—";
+      const obs = x.st === "provavel" ? `carro parou a ${x.dist} m${x.dist > 150 ? " (entrega a pé?)" : ""}`
+        : x.st === "feita" && x.real ? `Unitrac: ${hhmm(x.real)}${x.dist > 150 ? ` · parado a ${x.dist} m` : ""}`
+        : x.st === "passou" ? (x.dist != null ? `passou a ${x.dist} m, sem parar` : "Unitrac marcou passagem") : "";
+      return `<tr class="${x.st === "pendente" ? "dim" : ""}"><td style="width:150px">${hora}</td><td>${esc(x.nome)}</td><td><span class="tag ${cor}">${txt}</span></td><td class="mut">${esc(obs)}</td></tr>`;
+    }).join("")}</table></td></tr>`;
+    return h;
+  };
+  el.innerHTML = `<div class="filtros">${botaoAtualizar()} <button class="mini" data-acao="abrirTodos">${entAbertos.size ? "Fechar todos" : "Abrir todos"}</button>
+    <span class="mut">Clique na placa para ver cliente por cliente.</span></div>
+    <div class="cards">
+      <div class="card grn"><b>${e.feitas}</b><span>entregas registradas no Unitrac (de ${e.total})</span></div>
+      <div class="card"><b>${e.provaveis}</b><span>prováveis (carro parou perto, sem registro)</span></div>
+      <div class="card ${e.faltam ? "yel" : ""}"><b>${e.faltam}</b><span>ainda sem parada no cliente</span></div>
+    </div>
+    <p class="mut">Horários pelo Histórico de Posições (posição a cada ~2 min). <b>Entregue</b> = o Unitrac registrou (o carro parou no raio do cliente). <b>Provável</b> = parou 4+ min a até 400 m (entrega a pé/carrinho ou ponto do cliente fora do lugar). <b>Só passou</b> = Unitrac marcou passagem, sem parada. Tempo médio = média do tempo parado nos clientes.</p>
+    <table><tr><th>Placa</th><th>Entregas</th><th>Faltam</th><th>Saiu da base</th><th>1ª entrega</th><th>Última</th><th>Tempo médio</th><th>Situação</th></tr>
+    ${e.carros.map(linhaCarro).join("")}</table>`;
+}
+
 chrome.storage.onChanged.addListener(() => carregar());
 setInterval(carregar, 30000); // atualiza os tempos offline
 carregar();
