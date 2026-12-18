@@ -825,7 +825,10 @@ function renderRastreadores() {
     auto.push({ id, tipo: "semrast", placa: c.placaReal || c.placa, rastreador: "—", detalhe: `fazendo ${c.total} cliente${c.total > 1 ? "s" : ""} hoje sem rastreador (lançado na aba Entregas)`, emRota: true, dispensado: (S.dispensados || []).includes(id) });
   }
   const reg = Object.entries(S.rastReg || {}).map(([id, r]) => ({ ...r, id, manual: true }));
-  const lista = auto.filter((x) => filtros.verDispR || !x.dispensado);
+  // Yago 18/12: removidos COM observação = "Confirmados", numa lista separada no final
+  const ehConf = (x) => x.dispensado && (motivos[x.id] || "").trim();
+  const lista = auto.filter((x) => !ehConf(x) && (filtros.verDispR || !x.dispensado));
+  const confirmados = auto.filter(ehConf);
   const cont = (t) => auto.filter((x) => x.tipo === t && !x.dispensado).length + reg.filter((x) => x.tipo === t).length;
   const tag = (t) => { const [cor, txt] = TIPOS_RAST[t] || ["", t]; return `<span class="tag ${cor}">${txt}</span>`; };
   // tempo sem sinal na coluna Problema: minutos (acima de 30), horas, dias, semanas, meses, anos
@@ -838,6 +841,8 @@ function renderRastreadores() {
     <td>${x.emRota ? '<span class="tag blu">em rota</span>' : x.emRota === false ? '<span class="mut">sem rota</span>' : ""}</td>
     <td style="white-space:nowrap">${x.dispensado ? `<span class="mut">${esc(motivos[x.id] || "removido")}</span> ${botaoDisp(x.id, true)}`
       : LEITURA ? "" : `<input class="motivo" data-motivo="${esc(x.id)}" placeholder="observação (opcional)"> <button class="mini" data-acao="dispensar" data-id="${esc(x.id)}">Remover</button>`}</td></tr>`;
+  const linhaConf = (x) => `<tr class="${x._zb ? "zb" : ""}"><td><b>${esc(x.placa)}</b></td><td>${esc(x.rastreador)}</td><td style="white-space:nowrap"><span class="tag grn">Confirmado</span> ${tagProb(x)}</td><td>${esc(x.detalhe)}<div style="margin-top:3px"><b>Obs.:</b> ${esc(motivos[x.id])}</div></td>
+    <td>${x.emRota ? '<span class="tag blu">em rota</span>' : x.emRota === false ? '<span class="mut">sem rota</span>' : ""}</td><td style="white-space:nowrap">${LEITURA ? "" : botaoDisp(x.id, true)}</td></tr>`;
   const linhaReg = (x) => `<tr class="${x._zb ? "zb" : ""}"><td><b>${esc(x.placa)}</b></td><td>${esc(x.rastreador || "")}</td><td>${tag(x.tipo)}</td><td>${esc(x.obs || "")} <span class="mut">· registrado ${esc(x.quando || "")}${x.por ? " por " + esc(x.por) : ""}</span></td><td></td>
     <td>${LEITURA ? "" : `<button class="mini" data-acao="apagarRast" data-id="${esc(x.id)}">Remover</button>`}</td></tr>`;
   const cab = "<tr><th>Placa</th><th>Rastreador</th><th>Problema</th><th>Detalhe</th><th></th><th></th></tr>";
@@ -851,7 +856,8 @@ function renderRastreadores() {
       <select id="rg_tipo" class="entIn">${Object.entries(TIPOS_RAST).map(([k, [, t]]) => `<option value="${k}">${t}</option>`).join("")}</select>
       <input id="rg_obs" class="entIn" placeholder="observação" style="width:340px"> <button class="mini" data-acao="registrarRast">Registrar</button></div>`}
     <h2>Registrados por vocês</h2>${reg.length ? `<table>${cab}${zebra(reg.sort((a, b) => (b.em || 0) - (a.em || 0))).map(linhaReg).join("")}</table>` : '<div class="vazio">Nenhum registro.</div>'}
-    <h2>Detectados hoje</h2>${lista.length ? `<table>${cab}${zebra(lista).map(linhaAuto).join("")}</table>` : '<div class="vazio">Nenhum problema detectado. 👍</div>'}`;
+    <h2>Detectados hoje</h2>${lista.length ? `<table>${cab}${zebra(lista).map(linhaAuto).join("")}</table>` : '<div class="vazio">Nenhum problema detectado. 👍</div>'}
+    ${confirmados.length ? `<h2>Confirmados <span class="mut" style="font-weight:normal;font-size:13px">(removidos com observação)</span></h2><table>${cab}${zebra(confirmados).map(linhaConf).join("")}</table>` : ""}`;
 }
 async function acaoRast(acao, b) {
   const { rastReg = {} } = await chrome.storage.local.get("rastReg");
