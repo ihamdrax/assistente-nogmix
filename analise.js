@@ -595,11 +595,19 @@ export function montarRastreadores(todos, alertas, mapa, comCli, dispensados, ag
   for (const [[placa, r], l] of conta((a) => /BLOQUE/.test(semAcento(a.evento))))
     add("bloqueio", placa, r, `${l.length} bloqueio${l.length > 1 ? "s" : ""} hoje: ${[...new Set(l.map((a) => a.evento))].join(" / ")} (${l.map((a) => hhmm(a.data)).join(", ")})`, { qtd: l.length });
   if (mapa?.veiculos?.length) {
+    // secundário = SEC ou Guardian, venha do grupo (SECUNDÁRIOS), do nome ("OZZ-5F97 SEC") ou da placa ("SEC-..."),
+    // seja no Acompanhamento de Serviço ou na grade de veículos. Casa pela placa e, se o nome não tiver placa inteira, pelos 4 finais.
     const nog = mapa.veiculos.filter((v) => /NOGMIX/i.test(v.empresa || ""));
     const pb = (v) => placaBase(v.ident || v.placa, v.placa);
-    const comSec = new Set(nog.filter((v) => /SECUND|GUARDIAN/i.test((v.grupo || "") + " " + (v.ident || ""))).map(pb));
+    const ehSec = (v) => tipoRastreador(v.ident, v.placa, v.grupo) !== "PRIMÁRIO" || /SECUND/i.test(v.grupo || "");
+    const cheia = (p) => /^[A-Z]{3}-\d[A-Z0-9]\d{2}$/.test(p);
+    const comSec = new Set(), fins = new Set();
+    const marca = (p) => { if (cheia(p)) comSec.add(p); else { const f = p.replace(/[^A-Z0-9]/g, "").slice(-4); if (f.length === 4) fins.add(f); } };
+    for (const v of nog) if (ehSec(v)) { marca(pb(v)); marca(placaBase(v.placa)); }
+    for (const v of todos) if (v.rastreador !== "PRIMÁRIO") marca(v.veiculo);
+    const temSec = (p) => comSec.has(p) || fins.has(p.replace(/[^A-Z0-9]/g, "").slice(-4));
     const ja = new Set();
-    for (const v of nog) if (!/SECUND/i.test(v.grupo || "") && !/GUARDIAN/i.test(v.ident || "") && !comSec.has(pb(v)) && !ja.has(pb(v)) && ja.add(pb(v))) add("semsec", pb(v), "PRIMÁRIO", "não tem SEC nem Guardian no Acompanhamento de Serviço");
+    for (const v of nog) if (!ehSec(v) && !temSec(pb(v)) && !ja.has(pb(v)) && ja.add(pb(v))) add("semsec", pb(v), "PRIMÁRIO", "não tem SEC nem Guardian no Acompanhamento de Serviço");
   }
   const ordem = { semsinal: 0, bloqueio: 1, tensao: 2, semsec: 3 };
   return out.sort((a, b) => ordem[a.tipo] - ordem[b.tipo] || (b.min || b.qtd || 0) - (a.min || a.qtd || 0) || a.placa.localeCompare(b.placa));
