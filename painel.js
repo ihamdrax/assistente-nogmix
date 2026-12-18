@@ -623,7 +623,7 @@ document.addEventListener("change", (ev) => {
 const entAbertos = new Set();
 const hhmm = (t) => (t ? new Date(t).toTimeString().slice(0, 5) : "—");
 const durTxt = (m) => (m == null ? "" : m >= 60 ? `${Math.floor(m / 60)}h${String(m % 60).padStart(2, "0")}m` : `${m}m`);
-const ST = { feito: ["grn", "feito"], confirmado: ["grn", "feito (confirmado)"], naofeito: ["red", "não feito"], pendente: ["yel", "pendente"] };
+const ST = { feito: ["grn", "feito"], confirmado: ["grn", "feito (confirmado)"], finalizado: ["grn", "feito (voltou à base)"], naofeito: ["red", "não feito"], pendente: ["yel", "pendente"] };
 function renderEntregas() {
   const el = $("entregas"); if (!el) return;
   if (document.activeElement?.classList.contains("entIn")) return; // não apaga o que está sendo digitado
@@ -667,7 +667,7 @@ function renderEntregas() {
         const botoes = LEITURA ? "" : [
           x.st === "naofeito" || x.st === "pendente" ? bt("cliConfirmar", x, "Confirmar") : "",
           x.st === "confirmado" || x.st === "pendente" ? bt("cliDesfazer", x, "Desfazer") : "",
-          x.st === "naofeito" || x.st === "confirmado" ? bt("cliPendente", x, "Pendente") : "",
+          x.st === "naofeito" || x.st === "confirmado" || x.st === "finalizado" ? bt("cliPendente", x, "Pendente") : "",
           bt("cli2saida", x, "2ª saída"), bt("cliProblema", x, "Problema"),
           ["2saida", "problema", "socorro"].includes(x.trocaMotivo) ? bt("cliVoltar", x, "voltar p/ " + esc(x.trocadaDe)) : "",
         ].filter(Boolean).join(" ");
@@ -744,7 +744,7 @@ async function marcarSocorro(acao, b) {
     for (const x of movidos) delete trocasPlaca[chaveCli(dia0, x.c15)];
   } else {
     const carro = (S.entregas?.carros || []).find((o) => o.veicId === b.dataset.id);
-    const faltam = (carro?.itens || []).filter((x) => x.st !== "feito" && x.st !== "confirmado");
+    const faltam = (carro?.itens || []).filter((x) => x.st !== "feito" && x.st !== "confirmado" && x.st !== "finalizado");
     if (!faltam.length) return alert(`O ${de} não tem clientes faltando.`);
     const placa = fmtPlaca(prompt(`Socorro do ${de}: qual placa foi socorrer?\nOs ${faltam.length} clientes que faltam vão para "PLACA Socorro".`, "") || "");
     if (!placa) return;
@@ -831,11 +831,12 @@ function renderRastreadores() {
   const tempoSemSinal = (m) => m < 60 ? pl(m, "minuto", "minutos") : m < 1440 ? pl(Math.floor(m / 60), "hora", "horas") : m < 10080 ? pl(Math.floor(m / 1440), "dia", "dias")
     : m < 43200 ? pl(Math.floor(m / 10080), "semana", "semanas") : m < 525600 ? pl(Math.floor(m / 43200), "mês", "meses") : pl(Math.floor(m / 525600), "ano", "anos");
   const tagProb = (x) => x.tipo === "semsinal" && x.min != null ? `<span class="tag red">Sem sinal · ${tempoSemSinal(x.min)}</span>` : tag(x.tipo);
-  const linhaAuto = (x) => `<tr class="${x.dispensado ? "dim" : ""}"><td><b>${esc(x.placa)}</b></td><td>${esc(x.rastreador)}</td><td style="white-space:nowrap">${tagProb(x)}</td><td>${esc(x.detalhe)}</td>
+  const zebra = (l) => { let z = false, ult = null; for (const x of l) { if (x.placa !== ult) { if (ult !== null) z = !z; ult = x.placa; } x._zb = z; } return l; };
+  const linhaAuto = (x) => `<tr class="${x.dispensado ? "dim" : ""}${x._zb ? " zb" : ""}"><td><b>${esc(x.placa)}</b></td><td>${esc(x.rastreador)}</td><td style="white-space:nowrap">${tagProb(x)}</td><td>${esc(x.detalhe)}</td>
     <td>${x.emRota ? '<span class="tag blu">em rota</span>' : x.emRota === false ? '<span class="mut">sem rota</span>' : ""}</td>
     <td style="white-space:nowrap">${x.dispensado ? `<span class="mut">${esc(motivos[x.id] || "removido")}</span> ${botaoDisp(x.id, true)}`
       : LEITURA ? "" : `<input class="motivo" data-motivo="${esc(x.id)}" placeholder="observação (opcional)"> <button class="mini" data-acao="dispensar" data-id="${esc(x.id)}">Remover</button>`}</td></tr>`;
-  const linhaReg = (x) => `<tr><td><b>${esc(x.placa)}</b></td><td>${esc(x.rastreador || "")}</td><td>${tag(x.tipo)}</td><td>${esc(x.obs || "")} <span class="mut">· registrado ${esc(x.quando || "")}${x.por ? " por " + esc(x.por) : ""}</span></td><td></td>
+  const linhaReg = (x) => `<tr class="${x._zb ? "zb" : ""}"><td><b>${esc(x.placa)}</b></td><td>${esc(x.rastreador || "")}</td><td>${tag(x.tipo)}</td><td>${esc(x.obs || "")} <span class="mut">· registrado ${esc(x.quando || "")}${x.por ? " por " + esc(x.por) : ""}</span></td><td></td>
     <td>${LEITURA ? "" : `<button class="mini" data-acao="apagarRast" data-id="${esc(x.id)}">Remover</button>`}</td></tr>`;
   const cab = "<tr><th>Placa</th><th>Rastreador</th><th>Problema</th><th>Detalhe</th><th></th><th></th></tr>";
   const placas = [...new Set((S.brutos?.mapa?.veiculos || []).map((v) => v.placa))].sort();
@@ -847,8 +848,8 @@ function renderRastreadores() {
       <select id="rg_rast" class="entIn"><option>PRIMÁRIO</option><option>SEC</option><option>GUARDIAN</option><option value="">—</option></select>
       <select id="rg_tipo" class="entIn">${Object.entries(TIPOS_RAST).map(([k, [, t]]) => `<option value="${k}">${t}</option>`).join("")}</select>
       <input id="rg_obs" class="entIn" placeholder="observação" style="width:340px"> <button class="mini" data-acao="registrarRast">Registrar</button></div>`}
-    <h2>Registrados por vocês</h2>${reg.length ? `<table>${cab}${reg.sort((a, b) => (b.em || 0) - (a.em || 0)).map(linhaReg).join("")}</table>` : '<div class="vazio">Nenhum registro.</div>'}
-    <h2>Detectados hoje</h2>${lista.length ? `<table>${cab}${lista.map(linhaAuto).join("")}</table>` : '<div class="vazio">Nenhum problema detectado. 👍</div>'}`;
+    <h2>Registrados por vocês</h2>${reg.length ? `<table>${cab}${zebra(reg.sort((a, b) => (b.em || 0) - (a.em || 0))).map(linhaReg).join("")}</table>` : '<div class="vazio">Nenhum registro.</div>'}
+    <h2>Detectados hoje</h2>${lista.length ? `<table>${cab}${zebra(lista).map(linhaAuto).join("")}</table>` : '<div class="vazio">Nenhum problema detectado. 👍</div>'}`;
 }
 async function acaoRast(acao, b) {
   const { rastReg = {} } = await chrome.storage.local.get("rastReg");

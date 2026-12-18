@@ -600,12 +600,12 @@ async function infoClientes(mapa) {
 
 // recalcula a aba Entregas (também quando você troca uma placa ou escreve uma obs)
 async function recalcularEntregas() {
-  const { brutos, posicoes, trocasPlaca, statusCli, cliAprendidos } = await chrome.storage.local.get(["brutos", "posicoes", "trocasPlaca", "statusCli", "cliAprendidos"]);
+  const { brutos, posicoes, trocasPlaca, statusCli, cliAprendidos, enguicos } = await chrome.storage.local.get(["brutos", "posicoes", "trocasPlaca", "statusCli", "cliAprendidos", "enguicos"]);
   if (!brutos?.mapa) return;
-  const entregas = montarEntregas(brutos.mapa, posicoes, { trocas: trocasPlaca, status: statusCli, cliAprendidos }, new Date());
+  const entregas = montarEntregas(brutos.mapa, posicoes, { trocas: trocasPlaca, status: statusCli, cliAprendidos, enguicos }, new Date());
   await chrome.storage.local.set({ entregas });
 }
 let recalcT = null;
 chrome.storage.onChanged.addListener((m) => {
-  if (["trocasPlaca", "statusCli", "cliAprendidos"].some((k) => k in m)) { clearTimeout(recalcT); recalcT = setTimeout(() => recalcularEntregas().catch(() => {}), 300); }
+  if (["trocasPlaca", "statusCli", "cliAprendidos", "enguicos"].some((k) => k in m)) { clearTimeout(recalcT); recalcT = setTimeout(() => recalcularEntregas().catch(() => {}), 300); }
 });
