@@ -591,7 +591,7 @@ document.addEventListener("change", (ev) => {
 const entAbertos = new Set();
 const hhmm = (t) => (t ? new Date(t).toTimeString().slice(0, 5) : "—");
 const durTxt = (m) => (m == null ? "" : m >= 60 ? `${Math.floor(m / 60)}h${String(m % 60).padStart(2, "0")}m` : `${m}m`);
-const ST = { feita: ["grn", "entregue"], provavel: ["blu", "provável"], passou: ["yel", "só passou"], pendente: ["", "pendente"], naofeita: ["red", "não feita"] };
+const ST = { feita: ["grn", "entregue"], provavel: ["blu", "provável"], passou: ["yel", "só passou"], pendente: ["", "pendente"], espera: ["yel", "pendente (2ª saída?)"], naofeita: ["red", "não feita"] };
 function renderEntregas() {
   const el = $("entregas"); if (!el) return;
   if (document.activeElement?.classList.contains("entIn")) return; // não apaga o que está sendo digitado
@@ -599,12 +599,14 @@ function renderEntregas() {
   if (!e?.carros?.length) { el.innerHTML = `<div class="filtros">${botaoAtualizar()}</div><div class="vazio">Ainda sem dados de entregas. Eles chegam junto com a leitura do mapa (a cada 10 min) com a aba do Unitrac aberta.</div>`; return; }
   const linhaCarro = (c) => {
     const ab = entAbertos.has(c.veicId);
-    const sit = c.retorno ? `<span class="tag">terminou ${hhmm(c.retorno)}</span>` : c.saida ? '<span class="tag blu">em rota</span>' : '<span class="tag yel">não saiu</span>';
+    const nV = (c.viagens || []).length, esp = c.itens.some((x) => x.st === "espera");
+    const sit = c.retorno ? (esp ? `<span class="tag yel">na base desde ${hhmm(c.retorno)} · falta cliente (2ª saída?)</span>` : `<span class="tag">terminou ${hhmm(c.retorno)}</span>`)
+      : c.saida ? `<span class="tag blu">${nV > 1 ? nV + "ª saída" : "em rota"}</span>` : '<span class="tag yel">não saiu</span>';
     const cls = c.retorno && c.faltam ? "yel" : "";
     let h = `<tr class="${cls}" data-acao="abrirCarro" data-id="${esc(c.veicId)}" style="cursor:pointer"><td>${ab ? "▾" : "▸"} <b>${esc(c.placa)}</b></td>
       <td><b>${c.feitas}</b> de ${c.total}${c.provaveis ? ` <span class="tag blu">+${c.provaveis} prováveis</span>` : ""}</td>
       <td>${c.faltam ? `<b style="color:var(--yel)">${c.faltam}</b>` : "0"}</td>
-      <td>${hhmm(c.saida)}</td><td>${hhmm(c.primeira)}</td><td>${hhmm(c.ultima)}</td><td>${c.mediaMin != null ? durTxt(c.mediaMin) : "—"}</td><td>${sit}${c.semRastreador ? ' <span class="tag yel">sem rastreador</span>' : c.semHistorico ? ' <span class="tag yel">sem histórico</span>' : ""}</td></tr>`;
+      <td>${(c.viagens || []).length > 1 ? c.viagens.map((v, i) => `${i + 1}ª ${hhmm(v[0])}${v[1] ? "–" + hhmm(v[1]) : ""}`).join("<br>") : hhmm(c.saida)}</td><td>${hhmm(c.primeira)}</td><td>${hhmm(c.ultima)}</td><td>${c.mediaMin != null ? durTxt(c.mediaMin) : "—"}</td><td>${sit}${c.semRastreador ? ' <span class="tag yel">sem rastreador</span>' : c.semHistorico ? ' <span class="tag yel">sem histórico</span>' : ""}${c.primSemSinal ? ' <span class="tag yel" title="Posições do SEC/Guardian">primário sem sinal · usando secundário</span>' : c.viaSec ? ' <span class="tag" title="Buracos do primário completados com o secundário">+ secundário</span>' : ""}</td></tr>`;
     if (ab) {
       const linhaCli = (x) => {
         const [cor, txt] = ST[x.st] || ["", x.st];

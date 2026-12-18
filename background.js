@@ -1,7 +1,7 @@
 // Coletor em segundo plano. NÃO abre abas nem janelas: lê o Unitrac por dentro da aba do Unitrac que
 // você já tem aberta na janela principal (quadros invisíveis) e o X por um documento oculto da extensão. Somente leitura: nunca desconsidera alertas,
 // nunca altera cercas nem configurações.
-import { PADRAO, montarEstado, atualizarRastros, registrarVelocidades } from "./analise.js";
+import { PADRAO, montarEstado, atualizarRastros, registrarVelocidades, placaBase } from "./analise.js";
 import { CERCAS, CERCAS_INFO } from "./cercas.js";
 import { contextoMapa, trechosDoVeiculo } from "./trechos.js";
 import { KML_FACCOES, lerKmlComunidades } from "./comunidades.js";
@@ -471,7 +471,15 @@ async function atualizarEntregas(mapa) {
   let { posicoes, trocasPlaca } = await chrome.storage.local.get(["posicoes", "trocasPlaca"]);
   if (posicoes?.dia !== dia0) posicoes = { dia: dia0, carros: {} };
   const comTroca = aplicarTrocas(mapa, trocasPlaca, dia0);
-  const veics = [...new Set([...mapa.clientes, ...comTroca.clientes].map((c) => c.veicId))].filter((id) => !String(id).startsWith("sem:"));
+  const prims = [...new Set([...mapa.clientes, ...comTroca.clientes].map((c) => c.veicId))].filter((id) => !String(id).startsWith("sem:"));
+  // secundários (SEC / Guardian) do mesmo carro: usados quando o primário fica sem sinal
+  const pb = (v) => placaBase(v.ident || v.placa, v.placa);
+  posicoes.fontes = {};
+  for (const id of prims) {
+    const v = mapa.veiculos.find((x) => x.id === id);
+    if (v) posicoes.fontes[id] = mapa.veiculos.filter((x) => x.id !== id && /SECUND|GUARDIAN/i.test(x.grupo + " " + x.ident) && pb(x) === pb(v)).map((x) => x.id);
+  }
+  const veics = [...new Set([...prims, ...Object.values(posicoes.fontes).flat()])];
   for (let i = 0; i < veics.length; i += 6) {
     await Promise.all(veics.slice(i, i + 6).map(async (id) => {
       const atual = posicoes.carros[id] || { pts: [] };
