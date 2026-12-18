@@ -69,11 +69,40 @@ export function interpretarObs(texto) {
   const t = semA(texto);
   if (!t.trim()) return null;
   if (/n[aã]o (foi )?entreg|nao fez|devolv|recus|fechad|remarc|cancel|voltou com|sem receb|nao receb|ficou para|amanha/.test(t)) return { st: "naofeita", nome: "não entregue" };
+  if (/(segunda|2a|2ª|2o|outra) saida|segundo carregamento|recarreg/.test(t)) return { st: null, nome: "2ª saída (sai mais tarde)" };
   if (/escolta|seguranc|batedor|\bguia\b/.test(t)) return { st: "feita", aprende: "escolta", nome: "entregue · " + APRENDE.escolta.nome };
   if (/outro (local|endereco|lugar|ponto)|endereco (errado|diferente)|local diferente|ponto errado|bolinha errada|filial|deposito do cliente|entrega(m|r)? (no|na|em) /.test(t)) return { st: "feita", aprende: "local", nome: "entregue · " + APRENDE.local.nome };
   if (/a pe\b|carrinho|andando|na mao|caminhando/.test(t)) return { st: "feita", aprende: "pe", nome: "entregue · " + APRENDE.pe.nome };
   if (/entreg|feit[ao]|realizad|\bok\b|deixou|recebeu|descarreg/.test(t)) return { st: "feita", nome: "entregue (obs)" };
   return { st: null, nome: "anotação" };
+}
+
+// Erro de GPS: ponto isolado que "pula" longe (ex.: EJR-8A50 18/12 02:21 e 05:04, 9,8 km) e volta. Sai da conta.
+export function limparPts(pts) {
+  const out = [];
+  for (let i = 0; i < pts.length; i++) {
+    const a = out[out.length - 1], b = pts[i], c = pts[i + 1];
+    if (a && c && dist(a[1], a[2], b[1], b[2]) > 1000 && dist(b[1], b[2], c[1], c[2]) > 1000 && dist(a[1], a[2], c[1], c[2]) < 500) continue;
+    out.push(b);
+  }
+  return out;
+}
+// Primário sem sinal: completa os buracos (>10 min sem posição) com o secundário (SEC / Guardian) do mesmo carro.
+export function juntarFontes(prim, secs) {
+  let usouSec = false;
+  if (!secs?.length) return { pts: prim, usouSec };
+  const extra = [];
+  for (const sec of secs) for (const p of sec) {
+    // tem posição do primário a até 5 min? então o primário cobre esse momento
+    let lo = 0, hi = prim.length - 1, perto = false;
+    while (lo <= hi) { const m = (lo + hi) >> 1; if (Math.abs(prim[m][0] - p[0]) <= 300) { perto = true; break; } if (prim[m][0] < p[0]) lo = m + 1; else hi = m - 1; }
+    if (!perto) extra.push(p);
+  }
+  if (!extra.length) return { pts: prim, usouSec };
+  usouSec = true;
+  const pts = prim.concat(extra).sort((a, b) => a[0] - b[0]);
+  const uniq = pts.filter((p, i) => !i || p[0] !== pts[i - 1][0]);
+  return { pts: uniq, usouSec };
 }
 
 // períodos parados: pontos seguidos a até 80 m do primeiro, por ≥3 min
@@ -112,17 +141,31 @@ export function montarEntregas(mapa0, posicoes, extras = {}, agora = new Date())
   for (const c of mapa.clientes) (porVeic[c.veicId] = porVeic[c.veicId] || []).push(c);
   const doDia = posicoes?.dia === dia0;
   for (const [veicId, clis] of Object.entries(porVeic)) {
-    const pts = doDia ? posicoes.carros?.[veicId]?.pts || [] : [];
+    const prim = doDia ? posicoes.carros?.[veicId]?.pts || [] : [];
+    const secs = doDia ? (posicoes.fontes?.[veicId] || []).map((id) => posicoes.carros?.[id]?.pts || []).filter((x) => x.length) : [];
+    const junto = juntarFontes(prim, secs);
+    const pts = limparPts(junto.pts);
     const segs = periodosParados(pts, dia0);
-    // saída da base / término (volta à base depois de sair para a rota)
-    // término = primeira PARADA (≥3 min) na base depois de ter ido a mais de 1,5 km (só passar pela Av. Brasil não conta)
-    let saida = null, retorno = null, tLonge = null;
-    for (const p of pts) { // só conta saída depois de o carro ter estado na base (carro que dormiu fora chega antes)
-      const d = dist(p[1], p[2], basePt[0], basePt[1]), t = dia0 + p[0] * 1000;
-      if (d < LIM.baseDist) saida = t; else if (saida && d > LIM.longeBase) { tLonge = t; break; }
+    // viagens: saída da base -> volta (PARADA ≥3 min na base depois de ter ido a mais de 1,5 km; só passar pela Av. Brasil não conta).
+    // Pode haver 2ª saída (Yago 18/12: alguns clientes esperam um carro voltar, carregar e sair de novo).
+    const viagens = [];
+    {
+      let ultBase = null, fora = null;
+      const longeTb = (q) => q && dist(q[1], q[2], basePt[0], basePt[1]) > LIM.longeBase;
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i], d = dist(p[1], p[2], basePt[0], basePt[1]), t = dia0 + p[0] * 1000;
+        if (!fora) {
+          if (d < LIM.baseDist) ultBase = t; // só conta saída depois de o carro ter estado na base (carro que dormiu fora chega antes)
+          else if (ultBase && d > LIM.longeBase && longeTb(pts[i + 1]) && longeTb(pts[i + 2])) { fora = { saida: ultBase, tLonge: t, volta: null }; viagens.push(fora); }
+        } else {
+          const s = segs.find((x) => x.ini > fora.tLonge && x.ini <= t && dist(x.lat, x.lon, basePt[0], basePt[1]) < LIM.baseDist);
+          if (s) { fora.volta = s.ini; fora = null; ultBase = s.fim; while (i + 1 < pts.length && dia0 + pts[i + 1][0] * 1000 <= s.fim) i++; }
+        }
+      }
     }
-    if (!tLonge) saida = null;
-    else retorno = segs.find((s) => s.ini > tLonge && dist(s.lat, s.lon, basePt[0], basePt[1]) < LIM.baseDist)?.ini || null;
+    const saida = viagens[0]?.saida || null, ultV = viagens[viagens.length - 1];
+    const retorno = ultV?.volta || null; // na base agora (depois de pelo menos uma viagem)
+    const fimDia = agora.getHours() >= 18;
     const itens = clis.map((c) => {
       const real = dataGps(c.realTxt);
       const ob = obsDia[`${dia0}|${c.c15}`], inter = ob ? interpretarObs(ob.texto) : null;
@@ -145,7 +188,7 @@ export function montarEntregas(mapa0, posicoes, extras = {}, agora = new Date())
           let best = null;
           for (const p of pts) { const dd = dist(c.lat, c.lon, p[1], p[2]); if (!best || dd < best.dd) best = { dd, t: dia0 + p[0] * 1000 }; }
           if (best && best.dd < 500) { cheg = best.t; d = Math.round(best.dd); }
-        } else st = retorno ? "naofeita" : "pendente";
+        } else st = retorno && fimDia ? "naofeita" : retorno ? "espera" : "pendente";
       }
       const stAuto = st;
       if (inter?.st === "feita" && st !== "feita") st = "feita";
@@ -158,16 +201,16 @@ export function montarEntregas(mapa0, posicoes, extras = {}, agora = new Date())
     });
     itens.sort((a, b) => (a.chegada ?? 9e15) - (b.chegada ?? 9e15) || a.nome.localeCompare(b.nome));
     const n = (k) => itens.filter((x) => x.st === k).length;
-    const feitas = n("feita"), prov = n("provavel"), faltam = n("pendente") + n("naofeita") + n("passou");
+    const feitas = n("feita"), prov = n("provavel"), faltam = n("pendente") + n("naofeita") + n("passou") + n("espera");
     const comHora = itens.filter((x) => x.chegada && (x.st === "feita" || x.st === "provavel"));
     const v = (mapa.veiculos || []).find((x) => x.id === veicId);
     const durs = comHora.filter((x) => x.min != null && !x.noLocal).map((x) => x.min);
     const rotas = {};
     for (const c of clis) if (c.rota) rotas[c.rota] = rotas[c.rota] || { rota: c.rota, n: 0, trocadaDe: c.trocadaDe || "" }, rotas[c.rota].n++;
     res.carros.push({ veicId, placa: clis[0].veiculo || v?.placa || veicId, semRastreador: veicId.startsWith("sem:"), rotas: Object.values(rotas), itens, total: clis.length, feitas, provaveis: prov, faltam,
-      saida, retorno, primeira: comHora[0]?.chegada || null, ultima: comHora.length ? comHora[comHora.length - 1].chegada : null,
+      saida, retorno, viagens: viagens.map((v) => [v.saida, v.volta]), primeira: comHora[0]?.chegada || null, ultima: comHora.length ? comHora[comHora.length - 1].chegada : null,
       mediaMin: durs.length ? Math.round(durs.reduce((s, x) => s + x, 0) / durs.length) : null,
-      semHistorico: !pts.length, ultPos: pts.length ? dia0 + pts[pts.length - 1][0] * 1000 : null });
+      semHistorico: !pts.length, viaSec: junto.usouSec, primSemSinal: !!(secs.length && (!prim.length || agora.getTime() - (dia0 + prim[prim.length - 1][0] * 1000) > 30 * 60000)), ultPos: pts.length ? dia0 + pts[pts.length - 1][0] * 1000 : null });
     res.total += clis.length; res.feitas += feitas; res.provaveis += prov; res.faltam += faltam;
   }
   res.carros.sort((a, b) => a.placa.localeCompare(b.placa));
