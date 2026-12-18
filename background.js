@@ -5,7 +5,7 @@ import { PADRAO, montarEstado, atualizarRastros, registrarVelocidades, placaBase
 import { CERCAS, CERCAS_INFO } from "./cercas.js";
 import { contextoMapa, trechosDoVeiculo } from "./trechos.js";
 import { KML_FACCOES, lerKmlComunidades } from "./comunidades.js";
-import { CHAVES_COMP, enviarOnline, lerOnline } from "./compartilhar.js";
+import { CHAVES_COMP, marcarLocais, juntar, desachatar, lerRemoto, gravarRemoto } from "./compartilhar.js";
 import { lerHistorico, campoInfo, dataGps, montarEntregas, aplicarTrocas } from "./entregas.js";
 
 
@@ -60,38 +60,48 @@ chrome.runtime.onMessage.addListener((m, _s, responder) => {
 });
 
 const ocupado = {};
-chrome.alarms.onAlarm.addListener((a) => (a.name === "versao" ? verificarVersao().then(lerCompartilhado).then(receberOnline) : coletar(a.name)));
+chrome.alarms.onAlarm.addListener((a) => (a.name === "versao" ? verificarVersao().then(lerCompartilhado).then(syncar) : coletar(a.name)));
 
 // ---------------- Compartilhamento online (GitHub, criptografado) ----------------
 async function statusOnline(x) { const { onlineStatus = {} } = await chrome.storage.local.get("onlineStatus"); await chrome.storage.local.set({ onlineStatus: { ...onlineStatus, ...x } }); }
-async function receberOnline() {
-  const { online } = await chrome.storage.local.get("online");
-  if (!online?.senha || online.token) return; // sem senha: não compartilha; com token: este é o principal
+// Todo computador com token (e senha) pode alterar; sem token só visualiza. Roda a cada minuto e logo depois de cada alteração.
+let syncRodando = false, syncDeNovo = false, aplicadoEm = 0;
+async function syncar() {
+  if (syncRodando) { syncDeNovo = true; return; }
+  syncRodando = true;
   try {
-    const j = await lerOnline(online.senha);
-    if (!j) return statusOnline({ erro: "o computador principal ainda não enviou nada", lido: Date.now() });
-    const { compartilhadoEm, config: atual } = await chrome.storage.local.get(["compartilhadoEm", "config"]);
-    if (j.em !== compartilhadoEm) {
-      const novo = { somenteLeitura: true, compartilhadoEm: j.em };
-      for (const k of CHAVES_COMP) if (k in j) novo[k] = j[k];
-      await chrome.storage.local.set(novo);
-      if (j.config && JSON.stringify(j.config) !== JSON.stringify(atual)) await agendar();
+    for (let tent = 0; tent < 3; tent++) {
+      const { online, syncMeta } = await chrome.storage.local.get(["online", "syncMeta"]);
+      if (!online?.senha) return;
+      const local = await chrome.storage.local.get(CHAVES_COMP);
+      const remoto = await lerRemoto(online.token, online.senha);
+      const flatRemoto = remoto.dados?.flat || {};
+      const agora = Date.now();
+      // sem token: só recebe (o que foi mexido aqui não vale)
+      const meu = online.token ? marcarLocais(local, syncMeta?.flat || null, agora) : {};
+      const junto = juntar(flatRemoto, meu, agora);
+      if (online.token && JSON.stringify(junto) !== JSON.stringify(flatRemoto)) {
+        const ok = await gravarRemoto(online.token, online.senha, { v: 2, em: new Date(agora).toISOString(), flat: junto }, remoto.sha);
+        if (!ok) continue; // outro computador gravou ao mesmo tempo: lê de novo e junta
+        await statusOnline({ enviado: agora });
+      }
+      // você mexeu em algo enquanto sincronizava? não sobrescreve: sincroniza de novo
+      if (JSON.stringify(await chrome.storage.local.get(CHAVES_COMP)) !== JSON.stringify(local)) { syncDeNovo = true; return; }
+      const d = desachatar(junto), novo = {};
+      for (const k of CHAVES_COMP) if (k === "config" ? d.config && JSON.stringify(d.config) !== JSON.stringify(local.config) : JSON.stringify(d[k]) !== JSON.stringify(local[k] ?? (k === "dispensados" || k === "aprendidos" ? [] : {}))) novo[k] = d[k];
+      aplicadoEm = Date.now();
+      await chrome.storage.local.set({ ...novo, syncMeta: { flat: junto, em: agora }, somenteLeitura: !online.token, compartilhadoEm: remoto.dados?.em || null });
+      if (novo.config) await agendar();
+      await statusOnline({ erro: "", lido: agora, versaoDe: remoto.dados?.em || null });
+      return;
     }
-    await statusOnline({ erro: "", lido: Date.now(), versaoDe: j.em });
+    await statusOnline({ erro: "muitos computadores gravando ao mesmo tempo, tento de novo em 1 min" });
   } catch (e) { await statusOnline({ erro: String(e.message || e), lido: Date.now() }); }
+  finally { syncRodando = false; if (syncDeNovo) { syncDeNovo = false; setTimeout(() => syncar(), 500); } }
 }
-let envioT = null, enviando = false;
-async function enviarAgora() {
-  const { online } = await chrome.storage.local.get("online");
-  if (!online?.token || !online?.senha) return;
-  if (enviando) { clearTimeout(envioT); envioT = setTimeout(enviarAgora, 3000); return; }
-  enviando = true;
-  try { await enviarOnline(online.token, online.senha, await chrome.storage.local.get(CHAVES_COMP)); await statusOnline({ erro: "", enviado: Date.now() }); }
-  catch (e) { await statusOnline({ erro: String(e.message || e), tentou: Date.now() }); }
-  finally { enviando = false; }
-}
+let envioT = null;
 chrome.storage.onChanged.addListener((m) => {
-  if (CHAVES_COMP.some((k) => k in m) || "online" in m) { clearTimeout(envioT); envioT = setTimeout(() => enviarAgora().catch(() => {}), 3000); }
+  if ("online" in m || (CHAVES_COMP.some((k) => k in m) && Date.now() - aplicadoEm > 1500)) { clearTimeout(envioT); envioT = setTimeout(() => syncar(), 2000); }
 });
 
 // ---------------- Registros compartilhados ----------------

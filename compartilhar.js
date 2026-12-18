@@ -27,19 +27,72 @@ export async function decifrar(texto, senha) {
   } catch { throw new Error("senha de compartilhamento diferente da do computador principal"); }
 }
 
-// computador principal: envia (cria ou atualiza o arquivo no GitHub)
-export async function enviarOnline(token, senha, dados) {
-  const cab = { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" };
-  const atual = await fetch(API + "?ref=main&t=" + Date.now(), { headers: cab, cache: "no-store" });
-  if (atual.status === 401 || atual.status === 403) throw new Error("token do GitHub recusado (confira se tem permissão Contents: Read and write no repositório)");
-  const sha = atual.ok ? (await atual.json()).sha : undefined;
-  const conteudo = await cifrar({ ...dados, em: new Date().toISOString() }, senha);
-  const r = await fetch(API, { method: "PUT", headers: { ...cab, "Content-Type": "application/json" },
-    body: JSON.stringify({ message: "marcações do computador principal", content: btoa(conteudo), branch: "main", ...(sha ? { sha } : {}) }) });
-  if (!r.ok) throw new Error(`GitHub respondeu ${r.status}${r.status === 409 ? " (conflito, tenta de novo no próximo envio)" : ""}`);
+// ---------- Sincronização entre VÁRIOS computadores que podem alterar (Yago 18/12) ----------
+// Cada marcação vira uma entrada com horário ("statusCli|<dia>|<c15>" -> {v, t}). Apagar vira {v: null, t}.
+// Ao sincronizar, junta o que está no GitHub com o daqui ficando, em cada entrada, a alteração mais recente.
+const OBJ = ["motivos", "trocasPlaca", "statusCli", "cliAprendidos", "enguicos"];
+const chaveApr = (a) => `${(+a.lat).toFixed(4)},${(+a.lon).toFixed(4)},${a.tipo}`;
+export function achatar(d) {
+  const f = {};
+  for (const id of d.dispensados || []) f["dispensados|" + id] = true;
+  for (const a of d.aprendidos || []) f["aprendidos|" + chaveApr(a)] = a;
+  if (d.config) f.config = d.config;
+  for (const k of OBJ) for (const [kk, v] of Object.entries(d[k] || {})) f[k + "|" + kk] = v;
+  return f;
+}
+export function desachatar(flat) {
+  const d = { dispensados: [], aprendidos: [] };
+  for (const k of OBJ) d[k] = {};
+  for (const [k, e] of Object.entries(flat)) {
+    if (e?.v == null) continue;
+    if (k === "config") { d.config = e.v; continue; }
+    const i = k.indexOf("|"), g = k.slice(0, i), kk = k.slice(i + 1);
+    if (g === "dispensados") d.dispensados.push(kk);
+    else if (g === "aprendidos") d.aprendidos.push(e.v);
+    else if (OBJ.includes(g)) d[g][kk] = e.v;
+  }
+  return d;
+}
+const igual = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+// o que mudou aqui desde a última sincronização ganha o horário de agora
+export function marcarLocais(local, meta, agora = Date.now()) {
+  const cur = achatar(local);
+  if (!meta) return Object.fromEntries(Object.entries(cur).map(([k, v]) => [k, { v, t: 0 }])); // 1ª vez: o que já está online ganha
+  const out = { ...meta };
+  for (const [k, v] of Object.entries(cur)) if (!meta[k] || !igual(meta[k].v, v)) out[k] = { v, t: agora };
+  for (const [k, e] of Object.entries(meta)) if (e.v != null && !(k in cur)) out[k] = { v: null, t: agora };
+  return out;
+}
+export function juntar(a, b, agora = Date.now()) {
+  const out = { ...a };
+  for (const [k, e] of Object.entries(b || {})) if (!out[k] || e.t >= out[k].t) out[k] = e;
+  for (const [k, e] of Object.entries(out)) if (e.v == null && agora - e.t > 7 * 864e5) delete out[k]; // apagados antigos
+  return out;
+}
+const cabecalho = (token) => ({ Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" });
+// lê o arquivo online: com token pela API (sem atraso, traz o sha para gravar); sem token pelo endereço público
+export async function lerRemoto(token, senha) {
+  if (token) {
+    const r = await fetch(API + "?ref=main&t=" + Date.now(), { headers: cabecalho(token), cache: "no-store" });
+    if (r.status === 404) return { sha: undefined, dados: null };
+    if (r.status === 401 || r.status === 403) throw new Error("token do GitHub recusado (precisa de Contents: Read and write no repositório assistente-nogmix)");
+    if (!r.ok) throw new Error("GitHub respondeu " + r.status);
+    const j = await r.json();
+    const texto = new TextDecoder().decode(deb64(j.content.replace(/\n/g, "")));
+    return { sha: j.sha, dados: await decifrar(texto, senha) };
+  }
+  return { sha: undefined, dados: await lerOnline(senha) };
+}
+export async function gravarRemoto(token, senha, dados, sha) {
+  const conteudo = await cifrar(dados, senha);
+  const r = await fetch(API, { method: "PUT", headers: { ...cabecalho(token), "Content-Type": "application/json" },
+    body: JSON.stringify({ message: "marcações do assistente", content: btoa(conteudo), branch: "main", ...(sha ? { sha } : {}) }) });
+  if (r.status === 409 || r.status === 422) return false; // outro computador gravou junto: tenta de novo
+  if (!r.ok) throw new Error("GitHub respondeu " + r.status + " ao gravar");
+  return true;
 }
 
-// outros computadores: lê (sem token, pelo endereço público, sem cache)
+// leitura pública (sem token)
 export async function lerOnline(senha) {
   const r = await fetch(RAW + "?t=" + Date.now(), { cache: "no-store" });
   if (r.status === 404) return null;

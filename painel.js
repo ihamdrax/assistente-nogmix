@@ -117,10 +117,10 @@ function render(cfg) {
       <h2>Atualização online</h2><p class="mut">Nos outros computadores: clique em "Atualizar agora" e, na primeira vez, escolha a pasta "Assistente NOGMIX" (onde a extensão foi extraída) e permita editar. Depois disso a extensão se atualiza sozinha a cada 10 minutos quando houver versão nova (com o painel aberto).</p>
       <p><button class="btn" data-acao="atualizarOnline">Atualizar agora</button> <button class="btn" data-acao="escolherPastaExt">Escolher a pasta de novo</button> <span id="c_online" class="mut"></span></p>
       <h2>Compartilhamento online</h2><p class="mut">Suas marcações (enguiçado, socorro, confirmar, trocas de placa, remoções, motivos) vão online para os outros computadores, criptografadas.
-        <b>Computador principal:</b> preencha o token do GitHub e a senha. <b>Outros computadores:</b> só a mesma senha (deixe o token vazio); eles atualizam a cada minuto e ficam só para visualizar.</p>
-      <label class="campo">Token do GitHub (só no computador principal)</label><input type="password" id="on_token" class="entIn" style="width:420px" placeholder="${S.online?.token ? "•••••• (salvo; deixe vazio para manter)" : "github_pat_..."}" autocomplete="off">
+        <b>Computadores que podem alterar:</b> token do GitHub + senha (o mesmo token e a mesma senha em todos). <b>Só visualizar:</b> só a senha, token vazio. Atualiza a cada minuto; quando duas pessoas mexem, vale a alteração mais recente de cada item.</p>
+      <label class="campo">Token do GitHub (nos computadores que podem alterar)</label><input type="password" id="on_token" class="entIn" style="width:420px" placeholder="${S.online?.token ? "•••••• (salvo; deixe vazio para manter)" : "github_pat_..."}" autocomplete="off">
       <label class="campo">Senha do compartilhamento (a mesma em todos os computadores)</label><input type="password" id="on_senha" class="entIn" style="width:260px" placeholder="${S.online?.senha ? "•••••• (salva; deixe vazio para manter)" : ""}" autocomplete="off">
-      <p><button class="btn" data-acao="salvarOnline">Salvar</button> ${S.online?.token ? '<button class="btn" data-acao="tirarToken">Tirar o token (virar visualização)</button>' : ""} <span id="c_onl" class="mut">${esc(textoOnline())}</span></p>
+      <p><button class="btn" data-acao="salvarOnline">Salvar</button> ${S.online?.token ? '<button class="btn" data-acao="tirarToken">Tirar o token (só visualizar)</button>' : ""} <span id="c_onl" class="mut">${esc(textoOnline())}</span></p>
       <p><button class="btn" data-acao="exportarDados">Salvar backup</button> <button class="btn" data-acao="importarDados">Restaurar backup</button> <input type="file" id="c_arquivo" accept=".json" style="display:none"> <span id="c_bkp" class="mut"></span></p>`;
     $("c_arquivo").addEventListener("change", importarArquivo);
   }
@@ -283,7 +283,7 @@ document.addEventListener("click", async (ev) => {
     if (!o.senha) { $("c_onl").textContent = "Escreva a senha do compartilhamento."; return; }
     await chrome.storage.local.set({ online: o, ...(o.token ? { somenteLeitura: false } : {}), onlineStatus: {} });
     $("on_token").value = ""; $("on_senha").value = "";
-    $("c_onl").textContent = o.token ? "Salvo. Enviando…" : "Salvo. Lendo do computador principal…";
+    $("c_onl").textContent = "Salvo. Sincronizando…";
     return;
   }
   if (acao === "carroSocorro" || acao === "desfazerSocorro") { if (!LEITURA) await marcarSocorro(acao, b); return; }
@@ -680,8 +680,8 @@ function renderEntregas() {
 function textoOnline() {
   const o = S.online || {}, st = S.onlineStatus || {}, h = (t) => (t ? new Date(t).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : "");
   if (!o.senha) return "Desligado.";
-  const papel = o.token ? "Computador principal" : "Visualização";
-  return `${papel}. ${st.erro ? "⚠️ " + st.erro : o.token ? (st.enviado ? "Último envio " + h(st.enviado) + "." : "Ainda não enviou.") : st.versaoDe ? "Marcações de " + new Date(st.versaoDe).toLocaleString("pt-BR", { hour: "2-digit", minute: "2-digit" }) + " (lido " + h(st.lido) + ")." : "Aguardando…"}`;
+  const papel = o.token ? "Pode alterar" : "Só visualização";
+  return `${papel}. ${st.erro ? "⚠️ " + st.erro : o.token ? (st.lido ? "Sincronizado " + h(st.lido) + (st.enviado ? ", último envio " + h(st.enviado) : "") + "." : "Sincronizando…") : st.versaoDe ? "Marcações de " + new Date(st.versaoDe).toLocaleString("pt-BR", { hour: "2-digit", minute: "2-digit" }) + " (lido " + h(st.lido) + ")." : "Aguardando…"}`;
 }
 const diaHoje = () => +new Date(new Date().toDateString());
 async function marcarSocorro(acao, b) {
