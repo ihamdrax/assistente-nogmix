@@ -34,9 +34,46 @@ export function lerHistorico(xml, dia0) {
 }
 
 // Data Realização do card do cliente (/infowindow/<c15>/2). Nunca usar o botão concluir() que vem junto.
-export function lerRealizacao(html) {
-  const m = /Data Realiza[^<]*<\/b><\/td>\s*<td>([^<]*)</.exec(html || "");
+export function lerRealizacao(html) { return campoInfo(html, "Data Realiza"); }
+export function campoInfo(html, rotulo) {
+  const m = new RegExp(rotulo + "[^<]*(?:</b>)?</td>\\s*<td>(?:<b>)?([^<]*)<").exec(html || "");
   return m ? m[1].trim() : "";
+}
+
+// ---------- troca de placa (rota lançada num carro com rastreador, mas feita por outro) ----------
+const soPlaca = (p) => String(p || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+export const fmtPlaca = (p) => { const x = soPlaca(p); return x.length === 7 ? x.slice(0, 3) + "-" + x.slice(3) : x; };
+export const chaveTroca = (dia0, rota) => `${dia0}|${rota}`;
+// trocas = { "<dia0>|<rota>": "PLACA" }. Devolve uma cópia do mapa com os clientes dessas rotas no carro certo.
+export function aplicarTrocas(mapa, trocas, dia0) {
+  if (!mapa?.clientes || !trocas || !Object.keys(trocas).length) return mapa;
+  let mudou = false;
+  const clientes = mapa.clientes.map((c) => {
+    const nova = c.rota && trocas[chaveTroca(dia0, c.rota)];
+    if (!nova || soPlaca(nova) === soPlaca(c.veiculo)) return c;
+    const v = (mapa.veiculos || []).find((x) => !/SECUND/i.test(x.grupo || "") && [x.placa, x.ident].some((p) => soPlaca(p) === soPlaca(nova)));
+    mudou = true;
+    return { ...c, veicId: v ? v.id : "sem:" + soPlaca(nova), veiculo: v ? v.placa : fmtPlaca(nova), trocadaDe: c.veiculo, veicIdOrig: c.veicId };
+  });
+  return mudou ? { ...mapa, clientes } : mapa;
+}
+
+// ---------- obs: o que aconteceu na entrega (interpretado aqui mesmo, nada sai do computador) ----------
+const semA = (t) => (t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+export const APRENDE = {
+  escolta: { nome: "escolta leva a mercadoria", raio: 1500 },
+  pe: { nome: "entrega a pé / carrinho", raio: 800 },
+  local: { nome: "entrega em outro local", raio: 400 },
+};
+export function interpretarObs(texto) {
+  const t = semA(texto);
+  if (!t.trim()) return null;
+  if (/n[aã]o (foi )?entreg|nao fez|devolv|recus|fechad|remarc|cancel|voltou com|sem receb|nao receb|ficou para|amanha/.test(t)) return { st: "naofeita", nome: "não entregue" };
+  if (/escolta|seguranc|batedor|\bguia\b/.test(t)) return { st: "feita", aprende: "escolta", nome: "entregue · " + APRENDE.escolta.nome };
+  if (/outro (local|endereco|lugar|ponto)|endereco (errado|diferente)|local diferente|ponto errado|bolinha errada|filial|deposito do cliente|entrega(m|r)? (no|na|em) /.test(t)) return { st: "feita", aprende: "local", nome: "entregue · " + APRENDE.local.nome };
+  if (/a pe\b|carrinho|andando|na mao|caminhando/.test(t)) return { st: "feita", aprende: "pe", nome: "entregue · " + APRENDE.pe.nome };
+  if (/entreg|feit[ao]|realizad|\bok\b|deixou|recebeu|descarreg/.test(t)) return { st: "feita", nome: "entregue (obs)" };
+  return { st: null, nome: "anotação" };
 }
 
 // períodos parados: pontos seguidos a até 80 m do primeiro, por ≥3 min
@@ -60,9 +97,12 @@ export function periodosParados(pts, dia0) {
 
 const hm = (t) => (t ? new Date(t).toTimeString().slice(0, 5) : "");
 
-// mapa = brutos.mapa; posicoes = { dia, carros: { veicId: { pts } } }; realizacoes = { dia, por: { c15: "dd/mm/aa hh:mm" } }
-export function montarEntregas(mapa, posicoes, realizacoes, agora = new Date()) {
+// mapa = brutos.mapa (clientes com rota/realTxt); posicoes = { dia, carros: { veicId: { pts } } }
+// extras = { trocas, obs: { "<dia0>|<c15>": {texto} }, cliAprendidos: { codigoCliente: {tipo, lat, lon} } }
+export function montarEntregas(mapa0, posicoes, extras = {}, agora = new Date()) {
   const dia0 = +new Date(agora.toDateString());
+  const mapa = aplicarTrocas(mapa0, extras.trocas, dia0);
+  const obsDia = extras.obs || {}, cliApr = extras.cliAprendidos || {};
   const res = { carros: [], total: 0, feitas: 0, provaveis: 0, faltam: 0, em: agora.getTime() };
   if (!mapa?.clientes?.length) return res;
   const polis = mapa.poligonos || [];
@@ -71,7 +111,6 @@ export function montarEntregas(mapa, posicoes, realizacoes, agora = new Date()) 
   const porVeic = {};
   for (const c of mapa.clientes) (porVeic[c.veicId] = porVeic[c.veicId] || []).push(c);
   const doDia = posicoes?.dia === dia0;
-  const reais = realizacoes?.dia === dia0 ? realizacoes.por || {} : {};
   for (const [veicId, clis] of Object.entries(porVeic)) {
     const pts = doDia ? posicoes.carros?.[veicId]?.pts || [] : [];
     const segs = periodosParados(pts, dia0);
@@ -85,16 +124,21 @@ export function montarEntregas(mapa, posicoes, realizacoes, agora = new Date()) 
     if (!tLonge) saida = null;
     else retorno = segs.find((s) => s.ini > tLonge && dist(s.lat, s.lon, basePt[0], basePt[1]) < LIM.baseDist)?.ini || null;
     const itens = clis.map((c) => {
-      const real = dataGps(reais[c.c15]);
-      const ds = segs.map((s) => ({ s, d: Math.round(dist(c.lat, c.lon, s.lat, s.lon)) }));
+      const real = dataGps(c.realTxt);
+      const ob = obsDia[`${dia0}|${c.c15}`], inter = ob ? interpretarObs(ob.texto) : null;
+      const apr = cliApr[c.codigo];
+      // distância do carro parado até o cliente (ou até o lugar onde você ensinou que a entrega é feita)
+      const dCli = (s) => Math.min(dist(c.lat, c.lon, s.lat, s.lon), apr?.lat != null ? dist(apr.lat, apr.lon, s.lat, s.lon) : Infinity);
+      const raioProv = Math.max(LIM.provavelDist, apr ? APRENDE[apr.tipo]?.raio || 0 : 0);
+      const ds = segs.map((s) => ({ s, d: Math.round(dCli(s)) }));
       let st, seg = null, d = null, cheg = null;
       if (real) {
         const t = +real;
-        const cand = ds.filter(({ s }) => t >= s.ini - 5 * 60000 && t <= s.fim + 10 * 60000 && dist(c.lat, c.lon, s.lat, s.lon) < 1000).sort((a, b) => a.d - b.d)[0];
+        const cand = ds.filter(({ s, d }) => t >= s.ini - 5 * 60000 && t <= s.fim + 10 * 60000 && d < 1000).sort((a, b) => a.d - b.d)[0];
         st = "feita"; if (cand) { seg = cand.s; d = cand.d; }
         cheg = seg ? Math.min(seg.ini, t) : t;
       } else {
-        const cand = ds.filter(({ s, d }) => d <= LIM.provavelDist && s.min >= LIM.provavelMin).sort((a, b) => a.d - b.d || a.s.ini - b.s.ini)[0];
+        const cand = ds.filter(({ s, d }) => d <= raioProv && s.min >= LIM.provavelMin).sort((a, b) => a.d - b.d || a.s.ini - b.s.ini)[0];
         if (cand) { st = "provavel"; seg = cand.s; d = cand.d; cheg = seg.ini; }
         else if (/PASSAGEM/i.test(c.situacao)) {
           st = "passou";
@@ -103,7 +147,13 @@ export function montarEntregas(mapa, posicoes, realizacoes, agora = new Date()) 
           if (best && best.dd < 500) { cheg = best.t; d = Math.round(best.dd); }
         } else st = retorno ? "naofeita" : "pendente";
       }
-      return { nome: c.nome, codigo: c.codigo, situacao: c.situacao, st, chegada: cheg, saida: seg && !seg.ultimo ? seg.fim : null,
+      const stAuto = st;
+      if (inter?.st === "feita" && st !== "feita") st = "feita";
+      if (inter?.st === "naofeita") st = "naofeita";
+      return { nome: c.nome, codigo: c.codigo, c15: c.c15, rota: c.rota || "", doc: c.doc || "", situacao: c.situacao, st, stAuto, porObs: st !== stAuto,
+        obs: ob?.texto || "", obsNome: inter?.nome || "", aprendido: apr ? APRENDE[apr.tipo]?.nome || apr.tipo : "",
+        lat: c.lat, lon: c.lon, segLat: seg?.lat ?? null, segLon: seg?.lon ?? null, trocadaDe: c.trocadaDe || "",
+        chegada: cheg, saida: seg && !seg.ultimo ? seg.fim : null,
         noLocal: !!(seg && seg.ultimo), min: seg ? Math.round(((seg.ultimo ? agora.getTime() : seg.fim) - cheg) / 60000) : null, dist: d, real: real ? +real : null };
     });
     itens.sort((a, b) => (a.chegada ?? 9e15) - (b.chegada ?? 9e15) || a.nome.localeCompare(b.nome));
@@ -112,7 +162,9 @@ export function montarEntregas(mapa, posicoes, realizacoes, agora = new Date()) 
     const comHora = itens.filter((x) => x.chegada && (x.st === "feita" || x.st === "provavel"));
     const v = (mapa.veiculos || []).find((x) => x.id === veicId);
     const durs = comHora.filter((x) => x.min != null && !x.noLocal).map((x) => x.min);
-    res.carros.push({ veicId, placa: clis[0].veiculo || v?.placa || veicId, itens, total: clis.length, feitas, provaveis: prov, faltam,
+    const rotas = {};
+    for (const c of clis) if (c.rota) rotas[c.rota] = rotas[c.rota] || { rota: c.rota, n: 0, trocadaDe: c.trocadaDe || "" }, rotas[c.rota].n++;
+    res.carros.push({ veicId, placa: clis[0].veiculo || v?.placa || veicId, semRastreador: veicId.startsWith("sem:"), rotas: Object.values(rotas), itens, total: clis.length, feitas, provaveis: prov, faltam,
       saida, retorno, primeira: comHora[0]?.chegada || null, ultima: comHora.length ? comHora[comHora.length - 1].chegada : null,
       mediaMin: durs.length ? Math.round(durs.reduce((s, x) => s + x, 0) / durs.length) : null,
       semHistorico: !pts.length, ultPos: pts.length ? dia0 + pts[pts.length - 1][0] * 1000 : null });

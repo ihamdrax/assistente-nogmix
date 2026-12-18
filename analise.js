@@ -2,6 +2,7 @@ import { VIAS, CIDADES, BAIRROS } from "./lugares.js";
 import { localDe } from "./geo.js";
 import { contextoMapa, trechosDoVeiculo, avaliarTrecho } from "./trechos.js";
 import { lugarAprendido } from "./aprender.js";
+import { aplicarTrocas } from "./entregas.js";
 // Interpreta os dados brutos do Unitrac e do X e monta o que o painel mostra.
 
 export const PADRAO = {
@@ -480,6 +481,8 @@ export function registrarVelocidades(hist, grade, empresa, agora = new Date()) {
 }
 
 export function montarEstado(brutos, dispensados, cfg, agora, cercas) {
+  // rota lançada num carro mas feita por outro (troca de placa na aba Entregas): os clientes vão para o carro certo
+  if (brutos.mapa && brutos.trocas) brutos = { ...brutos, mapa: aplicarTrocas(brutos.mapa, brutos.trocas, +new Date(agora.toDateString())) };
   const empresa = cfg.empresa;
   const veicL = linhasParaObjetos(brutos.veiculos);
   const placas = {};

@@ -5,7 +5,7 @@ import { PADRAO, montarEstado, atualizarRastros, registrarVelocidades } from "./
 import { CERCAS, CERCAS_INFO } from "./cercas.js";
 import { contextoMapa, trechosDoVeiculo } from "./trechos.js";
 import { KML_FACCOES, lerKmlComunidades } from "./comunidades.js";
-import { lerHistorico, lerRealizacao, dataGps, montarEntregas } from "./entregas.js";
+import { lerHistorico, campoInfo, dataGps, montarEntregas, aplicarTrocas } from "./entregas.js";
 
 
 async function cfg() {
@@ -73,7 +73,7 @@ async function lerCompartilhado() {
     const j = await r.json();
     if (!j?.em || j.em === compartilhadoEm) return;
     const { config: atual } = await chrome.storage.local.get("config");
-    await chrome.storage.local.set({ somenteLeitura: true, compartilhadoEm: j.em, dispensados: j.dispensados || [], motivos: j.motivos || {}, aprendidos: j.aprendidos || [], config: j.config || atual });
+    await chrome.storage.local.set({ somenteLeitura: true, compartilhadoEm: j.em, dispensados: j.dispensados || [], motivos: j.motivos || {}, aprendidos: j.aprendidos || [], config: j.config || atual, trocasPlaca: j.trocasPlaca || {}, obsEntregas: j.obsEntregas || {}, cliAprendidos: j.cliAprendidos || {} });
     if (JSON.stringify(j.config || atual) !== JSON.stringify(atual)) await agendar();
   } catch {}
 }
@@ -92,6 +92,7 @@ async function coletar(nome) {
       await salvar({ historico: await lerGrade("historico") }, ["historico"]);
     } else if (nome === "mapa") {
       const mapa = await lerMapa();
+      try { await infoClientes(mapa); } catch (e) { await registrarErro("entregas", String(e.message || e)); }
       await salvar({ mapa }, ["mapa"]);
       try { await atualizarEntregas(mapa); } catch (e) { await registrarErro("entregas", String(e.message || e)); }
     } else if (nome === "noticias") {
@@ -123,8 +124,8 @@ async function registrarErro(nome, msg) {
 
 // Ícone com o número de perigos abertos + aviso do Windows quando aparece um perigo novo.
 async function avisar(brutos) {
-  const { dispensados = [], avisados = [], rastros, aprendidos = [] } = await chrome.storage.local.get(["dispensados", "avisados", "rastros", "aprendidos"]);
-  brutos = { ...brutos, rastros, aprendidos };
+  const { dispensados = [], avisados = [], rastros, aprendidos = [], trocasPlaca } = await chrome.storage.local.get(["dispensados", "avisados", "rastros", "aprendidos", "trocasPlaca"]);
+  brutos = { ...brutos, rastros, aprendidos, trocas: trocasPlaca };
   const c = await cfg();
   const est = montarEstado(brutos, new Set(dispensados), c, new Date(), CERCAS);
   const abertos = est.perigo.filter((a) => !a.dispensado);
@@ -467,10 +468,10 @@ const doisD = (n) => String(n).padStart(2, "0");
 const isoLocal = (d) => `${d.getFullYear()}-${doisD(d.getMonth() + 1)}-${doisD(d.getDate())} ${doisD(d.getHours())}:${doisD(d.getMinutes())}:${doisD(d.getSeconds())}`;
 async function atualizarEntregas(mapa) {
   const agora = new Date(), dia0 = +new Date(agora.toDateString());
-  let { posicoes, realizacoes } = await chrome.storage.local.get(["posicoes", "realizacoes"]);
+  let { posicoes, trocasPlaca } = await chrome.storage.local.get(["posicoes", "trocasPlaca"]);
   if (posicoes?.dia !== dia0) posicoes = { dia: dia0, carros: {} };
-  if (realizacoes?.dia !== dia0) realizacoes = { dia: dia0, por: {} };
-  const veics = [...new Set((mapa.clientes || []).map((c) => c.veicId))];
+  const comTroca = aplicarTrocas(mapa, trocasPlaca, dia0);
+  const veics = [...new Set([...mapa.clientes, ...comTroca.clientes].map((c) => c.veicId))].filter((id) => !String(id).startsWith("sem:"));
   for (let i = 0; i < veics.length; i += 6) {
     await Promise.all(veics.slice(i, i + 6).map(async (id) => {
       const atual = posicoes.carros[id] || { pts: [] };
@@ -483,15 +484,39 @@ async function atualizarEntregas(mapa) {
       posicoes.carros[id] = atual;
     }));
   }
-  // Data Realização só de quem o Unitrac já marcou (REALIZADO / PASSAGEM), uma vez por cliente
-  const falta = (mapa.clientes || []).filter((c) => c.c15 && !/PENDENTE/i.test(c.situacao) && !realizacoes.por[c.c15]);
+  await chrome.storage.local.set({ posicoes });
+  await recalcularEntregas();
+  const { erros = {} } = await chrome.storage.local.get("erros");
+  if (erros.entregas) { delete erros.entregas; await chrome.storage.local.set({ erros }); }
+}
+
+// Rota, nota e Data Realização de cada cliente (card do cliente no mapa). Rota: 1x por cliente; realização: até sair.
+async function infoClientes(mapa) {
+  const dia0 = +new Date(new Date().toDateString());
+  let { infoCli } = await chrome.storage.local.get("infoCli");
+  if (infoCli?.dia !== dia0) infoCli = { dia: dia0, por: {} };
+  const falta = (mapa.clientes || []).filter((c) => c.c15 && (!infoCli.por[c.c15] || (!/PENDENTE/i.test(c.situacao) && !infoCli.por[c.c15].real)));
   for (let i = 0; i < falta.length; i += 8) {
     await Promise.all(falta.slice(i, i + 8).map(async (c) => {
-      try { const t = lerRealizacao(await (await fetch(`${DL}/infowindow/${c.c15}/2`)).text()); if (dataGps(t)) realizacoes.por[c.c15] = t; } catch {}
+      try {
+        const h = await (await fetch(`${DL}/infowindow/${c.c15}/2`)).text();
+        const real = campoInfo(h, "Data Realiza");
+        infoCli.por[c.c15] = { rota: campoInfo(h, "Rota"), doc: campoInfo(h, "Documento"), real: dataGps(real) ? real : "" };
+      } catch {}
     }));
   }
-  const entregas = montarEntregas(mapa, posicoes, realizacoes, agora);
-  const { erros = {} } = await chrome.storage.local.get("erros");
-  delete erros.entregas;
-  await chrome.storage.local.set({ posicoes, realizacoes, entregas, erros });
+  for (const c of mapa.clientes || []) { const x = infoCli.por[c.c15]; if (x) { c.rota = x.rota; c.doc = x.doc; c.realTxt = x.real; } }
+  await chrome.storage.local.set({ infoCli });
 }
+
+// recalcula a aba Entregas (também quando você troca uma placa ou escreve uma obs)
+async function recalcularEntregas() {
+  const { brutos, posicoes, trocasPlaca, obsEntregas, cliAprendidos } = await chrome.storage.local.get(["brutos", "posicoes", "trocasPlaca", "obsEntregas", "cliAprendidos"]);
+  if (!brutos?.mapa) return;
+  const entregas = montarEntregas(brutos.mapa, posicoes, { trocas: trocasPlaca, obs: obsEntregas, cliAprendidos }, new Date());
+  await chrome.storage.local.set({ entregas });
+}
+let recalcT = null;
+chrome.storage.onChanged.addListener((m) => {
+  if (["trocasPlaca", "obsEntregas", "cliAprendidos"].some((k) => k in m)) { clearTimeout(recalcT); recalcT = setTimeout(() => recalcularEntregas().catch(() => {}), 300); }
+});
