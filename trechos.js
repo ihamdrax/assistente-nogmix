@@ -33,24 +33,31 @@ export function contextoMapa(mapa, agora) {
 const dentroCom = (lat, lon, com) => dentro(lat, lon, com.pts) || com.pts.some(([y, x]) => distM(lat, lon, y, x) < 200);
 export const chaveTrecho = (A, B) => `${A[0].toFixed(4)},${A[1].toFixed(4)}>${B[0].toFixed(4)},${B[1].toFixed(4)}`;
 
-export const LIM = { parada: 20, regressao: 3000, fora: 1500, foraComplexa: 2500, volta: 600 };
+export const LIM = { parada: 20, regressao: 3000, fora: 1500, foraComplexa: 2500, volta: 600, fatorTempo: 1.8 };
 
 // ctx: { naBase(lat,lon), apoio(lat,lon) (posto/lava/oficina), basePt, agora }
 export function trechosDoVeiculo(clis, stopsBrutos, trilha, ctx) {
   const hoje0 = +new Date(ctx.agora.toDateString());
   const stops = stopsBrutos.map((s) => ({ ...s, ini: s.ini || dataStop(s.data) })).filter((s) => s.ini && +s.ini + s.min * 60000 >= hoje0);
   if (!trilha?.length || !stops.length) return [];
-  // alinha cada STOP a um ponto do rastro (em ordem)
-  // (o rastro do Unitrac às vezes corta a chegada ao cliente: tenta 700 m e depois 2 km)
+  // alinha cada STOP a um ponto do rastro (em ordem). Pega a PRIMEIRA passagem pelo local depois do STOP anterior
+  // (o ponto mais perto dentro dessa passagem), não o ponto mais perto do dia todo: em área de entrega densa
+  // (ex.: Niterói, Centro) o carro passa várias vezes perto do mesmo lugar e o "mais perto" caía numa visita de horas depois.
+  // Raio cresce se não achar (o rastro do Unitrac às vezes corta a chegada ao cliente).
   let j0 = 0;
   for (const s of stops) {
-    for (const raio of [700, 2000]) {
-      let best = -1, bd = raio;
+    for (const raio of [700, 2500]) {
+      const run = [];
       for (let j = j0; j < trilha.length; j++) {
         const d = distM(s.lat, s.lon, trilha[j][0], trilha[j][1]);
-        if (d < bd) { bd = d; best = j; } else if (best >= 0 && d > bd + 1500) break; // já passou do ponto
+        if (d <= raio) run.push([j, d]);
+        else if (run.length) break; // saiu da primeira passagem
       }
-      if (best >= 0) { s.idx = best; j0 = best; break; }
+      if (!run.length) continue;
+      const min = Math.min(...run.map((r) => r[1]));
+      s.idx = run.find((r) => r[1] <= min + 100)[0]; // primeiro ponto quase tão perto quanto o mais perto
+      j0 = s.idx;
+      break;
     }
   }
   const al = stops.filter((s) => s.idx != null);
@@ -69,7 +76,10 @@ export function trechosDoVeiculo(clis, stopsBrutos, trilha, ctx) {
     return new Date(tA + (dTot ? dAte / dTot : 0) * Math.max(0, +b.ini - tA));
   };
   const ancoras = al.filter((s) => s.ancora);
-  const pend = clis.filter((c) => /PENDENTE/i.test(c.situacao || ""));
+  // "PENDENTE" no Unitrac não quer dizer que não foi entregue: algumas vans (ex.: TUH/TUM/TUO, ELH) nunca têm a entrega
+  // registrada e ficam pendentes o dia todo. Cliente onde o carro já parou conta como visitado.
+  const visitado = (c) => al.some((s) => s.min >= 2 && distM(s.lat, s.lon, c.lat, c.lon) - c.raio <= 300);
+  const pend = clis.filter((c) => /PENDENTE/i.test(c.situacao || "") && !visitado(c));
   const out = [];
   for (let k = 0; k < ancoras.length; k++) {
     const A = ancoras[k], prox = ancoras[k + 1];
@@ -110,7 +120,7 @@ export function trechosDoVeiculo(clis, stopsBrutos, trilha, ctx) {
     if (melhor.reg < LIM.regressao && !soltas.length && !comunidades.length) continue;
     const paraBase = distM(melhor.B[0], melhor.B[1], ctx.basePt[0], ctx.basePt[1]) < 800;
     const cliB = paraBase ? null : clis.find((c) => distM(melhor.B[0], melhor.B[1], c.lat, c.lon) < 50) || prox?.cli;
-    out.push({ chave: chaveTrecho(pA, melhor.B), A: pA, B: melhor.B, iA, iB, iReg: melhor.iReg, reg: melhor.reg, soltas, horaDe, al, comunidades,
+    out.push({ chave: chaveTrecho(pA, melhor.B), A: pA, B: melhor.B, iA, iB, fimA: new Date(+A.ini + A.min * 60000), iniB: prox ? prox.ini : null, iReg: melhor.iReg, reg: melhor.reg, soltas, horaDe, al, comunidades,
       destino: paraBase ? "voltando para a base" : cliB ? `indo para o cliente ${cliB.codigo} - ${cliB.nome}` : "indo para o próximo cliente" });
   }
   return out;
@@ -132,7 +142,16 @@ export function avaliarTrecho(t, trilha, rota, complexa) {
   let iFora = -1, max = 0, iMax = -1;
   for (let i = t.iA; i <= t.iB; i++) if (dR[i][0] > max) { max = dR[i][0]; iMax = i; }
   if (parada) iFora = parada.idx;
-  else if (t.reg >= LIM.regressao && t.iReg >= 0 && dR[t.iReg][0] > lim) iFora = t.iReg;
+  else if (t.reg >= LIM.regressao && t.iReg >= 0 && dR[t.iReg][0] > lim) {
+    // Trecho já fechado (chegou ao próximo cliente/base): só é desvio se demorou bem mais que o caminho pelas ruas.
+    // No estudo de 17/12, voltas "estranhas" que levaram até 1,8x o tempo do OSRM eram caminhos normais (Av. Brasil, trânsito).
+    // tempo em movimento: tira as paradas do trecho (fila na Linha Vermelha de manhã, engarrafamento na Ponte/Caju à tarde).
+    // Parada longa fora do caminho já é tratada à parte (motivo 1).
+    const parado = t.al.filter((s) => s.idx > t.iA && s.idx < t.iB).reduce((m, s) => m + s.min, 0);
+    const real = t.iniB && t.fimA ? (t.iniB - t.fimA) / 60000 - parado : null;
+    const osrm = rota.dur ? rota.dur / 60 : null;
+    if (real == null || osrm == null || real > osrm * LIM.fatorTempo + 10) iFora = t.iReg;
+  }
   // comunidade: conta se saiu do caminho pelas ruas lá dentro (>500 m) ou parou 10 min ou mais dentro dela, fora do caminho
   const comunidades = [];
   for (const e of t.comunidades || []) {
@@ -140,7 +159,9 @@ export function avaliarTrecho(t, trilha, rota, complexa) {
     // parada no próprio caminho (ex.: engarrafamento na Linha Vermelha ao lado do Pinheiro) não conta
     const paradas = t.al.filter((s) => s.idx >= e.i0 && s.idx <= e.i1 && s.min >= 10 && (dR[s.idx]?.[0] || 0) > 350);
     const min = paradas.reduce((m, s) => m + s.min, 0);
-    if (fora > 500 || paradas.length) comunidades.push({ nome: e.com.nome, faccao: e.com.faccao, hora: paradas[0]?.ini || t.horaDe(e.i0), min, i: e.i0, pt: trilha[Math.round((e.i0 + e.i1) / 2)] });
+    // um ponto só do rastro lá dentro costuma ser a pista que passa na beira (ex.: Av. Brasil ao lado do Batan): precisa de 2+ pontos
+    const pontos = e.i1 - e.i0 + 1;
+    if ((fora > 500 && pontos >= 2) || paradas.length) comunidades.push({ nome: e.com.nome, faccao: e.com.faccao, hora: paradas[0]?.ini || t.horaDe(e.i0), min, i: e.i0, pt: trilha[Math.round((e.i0 + e.i1) / 2)] });
   }
   if (iFora < 0) return comunidades.length ? { comunidades } : null;
   // ponto em que deixou o caminho: último ponto ainda no caminho antes do ponto fora

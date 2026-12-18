@@ -449,7 +449,7 @@ async function rotasDosTrechos(mapa) {
         }
         alts.push(pts); nomes.push(nm);
       }
-      rotasTrecho.rotas[chave] = { alts, nomes };
+      rotasTrecho.rotas[chave] = { alts, nomes, dur: j.routes[0]?.duration };
     } catch { /* sem rota: o trecho fica para a próxima rodada */ }
     await new Promise((r) => setTimeout(r, 350));
   }

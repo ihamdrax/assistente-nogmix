@@ -335,9 +335,11 @@ export function analisarMapa(mapa, rastros, agora, dispensados, opcoes = {}) {
       // parada longe de qualquer cliente (não conta posto/lava-jato)
       const longe = clis.length && dmin > (complexa ? 2000 : 1000) && !apoio.some((p) => pertoPoli(s.lat, s.lon, p))
         && distM(s.lat, s.lon, basePt[0], basePt[1]) > 3000; // perto da base (posto, café) não conta
-      if (longe && min >= 20 && !apr?.libera && !(fimRota && s.ini >= fimRota)) {
+      // parada dentro das cercas de rodovia (Av. Brasil, Linha Vermelha, Dutra, BR-101, Arco...) costuma ser engarrafamento
+      const rodovia = longe && polis.some((p) => /DUTRA/.test(semAcento(p.grupo)) && pertoPoli(s.lat, s.lon, p, 0));
+      if (longe && min >= (rodovia ? 40 : 20) && !apr?.libera && !(fimRota && s.ini >= fimRota)) {
         const id = `desvio:parada:${placa}:${s.data}`;
-        res.desvios.push({ id, tipo: "parada", veiculo: placa, hora: hhmm(s.ini), min, texto: `Parou ${tempoLegivel(min)} a ${(dmin / 1000).toFixed(1)} km do cliente mais próximo${local ? " · " + local : ""}${cerca ? " · " + cerca.nome : ""}`,
+        res.desvios.push({ id, tipo: "parada", veiculo: placa, hora: hhmm(s.ini), min, texto: `Parou ${tempoLegivel(min)} a ${(dmin / 1000).toFixed(1)} km do cliente mais próximo${local ? " · " + local : ""}${cerca ? " · " + cerca.nome : ""}${rodovia ? " · na rodovia (pode ser trânsito)" : ""}`,
           mapa: mapaUrl, complexa, dispensado: dispensados.has(id), ativa, lat: s.lat, lon: s.lon, aprendido: apr ? `${apr.nome}: “${apr.motivo}”` : "" });
       }
     }
@@ -349,7 +351,7 @@ export function analisarMapa(mapa, rastros, agora, dispensados, opcoes = {}) {
           // depois do fim da rota não há caminho esperado: conta se entrou bem fundo (400 m+) ou parou 10 min ou mais lá dentro
           for (const e of t.comunidades) {
             const pars = t.al.filter((s) => s.idx >= e.i0 && s.idx <= e.i1 && s.min >= 10);
-            if (e.prof < 400 && !pars.length) continue;
+            if ((e.prof < 400 || e.i1 - e.i0 < 1) && !pars.length) continue;
             const min = pars.reduce((m, s) => m + s.min, 0), hora = pars[0]?.ini || t.horaDe(e.i0), pt = trilha[Math.round((e.i0 + e.i1) / 2)];
             const id = `desvio:comunidade:${placa}:${hoje}:${e.com.nome}:${hora ? hhmm(hora) : e.i0}`;
             res.desvios.push({ id, tipo: "comunidade", veiculo: placa, hora: hora ? "~" + hhmm(hora) : "", lat: pt[0], lon: pt[1],
