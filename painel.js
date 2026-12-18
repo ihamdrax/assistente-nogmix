@@ -16,7 +16,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 const $ = (id) => document.getElementById(id);
 
 async function carregar() {
-  S = await chrome.storage.local.get(["brutos", "erros", "coletas", "dispensados", "config", "rastros", "motivos", "aprendidos", "velocidades", "somenteLeitura", "mestre", "compartilhadoEm", "entregas", "trocasPlaca"]);
+  S = await chrome.storage.local.get(["brutos", "erros", "coletas", "dispensados", "config", "rastros", "motivos", "aprendidos", "velocidades", "somenteLeitura", "mestre", "compartilhadoEm", "entregas", "trocasPlaca", "enguicos"]);
   LEITURA = !!S.somenteLeitura && !S.mestre;
   const cfg = { ...PADRAO, ...(S.config || {}) };
   if (!COM || COM.em !== (await chrome.storage.local.get("comunidadesEm")).comunidadesEm) {
@@ -198,7 +198,7 @@ async function gravarCompartilhado(pedir) {
     let p = await pasta.queryPermission({ mode: "readwrite" });
     if (p !== "granted" && pedir) p = await pasta.requestPermission({ mode: "readwrite" });
     if (p !== "granted") { gravacao = { ok: false, erro: "permissão" }; renderModo(); return; }
-    const d = await chrome.storage.local.get(["dispensados", "motivos", "aprendidos", "config", "trocasPlaca", "statusCli", "cliAprendidos"]);
+    const d = await chrome.storage.local.get(["dispensados", "motivos", "aprendidos", "config", "trocasPlaca", "statusCli", "cliAprendidos", "enguicos"]);
     const conteudo = JSON.stringify({ em: new Date().toISOString(), ...d });
     if (conteudo.slice(conteudo.indexOf(",")) === gravarCompartilhado.ultimo) { gravacao = { ok: true, erro: "" }; return; }
     const arq = await pasta.getFileHandle("compartilhado.json", { create: true });
@@ -230,10 +230,10 @@ function renderModo() {
     : S.mestre && gravacao.ok === false ? `<div class="aviso" style="margin:8px 16px">⚠️ Computador principal: ${gravacao.erro === "permissão" ? "o Chrome precisa da sua permissão para gravar na pasta compartilhada." : "não consegui gravar na pasta compartilhada (" + esc(gravacao.erro) + ")."} <button class="mini" data-acao="permitirGravar">Permitir gravação</button></div>` : "";
   if ($("c_comp") && S.mestre && !$("c_comp").textContent) $("c_comp").textContent = gravacao.ok ? `Este é o computador principal. Última gravação ${gravacao.em || "ok"}.` : "Este é o computador principal.";
 }
-chrome.storage.onChanged.addListener((mud) => { if (S.mestre && ["dispensados", "motivos", "aprendidos", "config", "trocasPlaca", "statusCli", "cliAprendidos"].some((k) => k in mud)) setTimeout(() => gravarCompartilhado(false), 500); });
+chrome.storage.onChanged.addListener((mud) => { if (S.mestre && ["dispensados", "motivos", "aprendidos", "config", "trocasPlaca", "statusCli", "cliAprendidos", "enguicos"].some((k) => k in mud)) setTimeout(() => gravarCompartilhado(false), 500); });
 setTimeout(() => gravarCompartilhado(false), 1500);
 
-const CHAVES_BKP = ["dispensados", "motivos", "aprendidos", "config", "velocidades", "trocasPlaca", "statusCli", "cliAprendidos"];
+const CHAVES_BKP = ["dispensados", "motivos", "aprendidos", "config", "velocidades", "trocasPlaca", "statusCli", "cliAprendidos", "enguicos"];
 async function importarArquivo(ev) {
   const f = ev.target.files?.[0]; ev.target.value = "";
   if (!f) return;
@@ -257,6 +257,7 @@ async function importarArquivo(ev) {
       velocidades: vel,
       trocasPlaca: { ...(n.trocasPlaca || {}), ...(a.trocasPlaca || {}) },
       statusCli: { ...(n.statusCli || {}), ...(a.statusCli || {}) },
+      enguicos: { ...(n.enguicos || {}), ...(a.enguicos || {}) },
       cliAprendidos: { ...(n.cliAprendidos || {}), ...(a.cliAprendidos || {}) },
     });
     if (!a.config && n.config) await chrome.runtime.sendMessage({ tipo: "reagendar" });
@@ -271,6 +272,7 @@ document.addEventListener("click", async (ev) => {
   if (b.dataset.aba) { aba = localStorage.aba = b.dataset.aba; vistasAoAbrir = null; chaveNoticias = ""; if (E) renderNoticias({ ...PADRAO, ...(S.config || {}) }); marcarVistas(); nav(); return; }
   const acao = b.dataset.acao;
   if (acao === "abrirCarro") { const k = b.dataset.id; entAbertos.has(k) ? entAbertos.delete(k) : entAbertos.add(k); return renderEntregas(); }
+  if (acao === "carroEnguicado" || acao === "carroResolvido") { if (!LEITURA) await marcarEnguico(acao, b.dataset.placa); return; }
   if (["trocarPlaca", "renomearPlaca", "cliConfirmar", "cliDesfazer", "cliPendente", "cli2saida", "cliProblema", "cliVoltar"].includes(acao)) { if (!LEITURA) await acaoEntregas(acao, b); return; }
   if (acao === "abrirTodos") { const cs = S.entregas?.carros || []; if (entAbertos.size) entAbertos.clear(); else cs.forEach((c) => entAbertos.add(c.veicId)); return renderEntregas(); }
   if (LEITURA && ["dispensar", "restaurar", "esquecer", "salvarConfig", "importarDados"].includes(acao)) return;
@@ -599,10 +601,17 @@ function renderEntregas() {
     const sit = c.retorno ? (esp ? `<span class="tag yel">na base desde ${hhmm(c.retorno)} · falta cliente (2ª saída?)</span>` : `<span class="tag">terminou ${hhmm(c.retorno)}</span>`)
       : c.saida ? `<span class="tag blu">${nV > 1 ? nV + "ª saída" : "em rota"}</span>` : c.semRastreador ? "" : '<span class="tag yel">não saiu</span>';
     const cls = c.retorno && c.faltam ? "yel" : "";
+    // enguiço (Yago 18/12): você marca na coluna Problema; aparece na Situação até clicar em Resolvido
+    const eng = (S.enguicos || {})[`${diaHoje()}|${c.placa}`] || [];
+    const aberto = eng.find((x) => !x.fim);
+    const sitEng = aberto ? `<span class="tag red">enguiçado desde ${hhmm(aberto.ini)}</span> ` : "";
+    const histEng = eng.filter((x) => x.fim).map((x) => `<span class="tag" title="Enguiçou e voltou para a rota">enguiçou ${hhmm(x.ini)}–${hhmm(x.fim)}</span>`).join(" ");
+    const colProb = LEITURA ? (aberto ? "enguiçado" : "") : aberto ? `<button class="mini" data-acao="carroResolvido" data-placa="${esc(c.placa)}">Resolvido</button>`
+      : `<button class="mini" data-acao="carroEnguicado" data-placa="${esc(c.placa)}">Enguiçado</button>`;
     let h = `<tr class="${cls}" data-acao="abrirCarro" data-id="${esc(c.veicId)}" style="cursor:pointer"><td>${ab ? "▾" : "▸"} <b>${esc(c.placa)}</b></td>
       <td><b>${c.feitas}</b> de ${c.total}${c.provaveis ? ` <span class="mut">(${c.provaveis} confirmado${c.provaveis > 1 ? "s" : ""})</span>` : ""}</td>
       <td>${c.faltam ? `<b style="color:var(--yel)">${c.faltam}</b>` : "0"}</td>
-      <td>${(c.viagens || []).length > 1 ? c.viagens.map((v, i) => `${i + 1}ª ${hhmm(v[0])}${v[1] ? "–" + hhmm(v[1]) : ""}`).join("<br>") : hhmm(c.saida)}</td><td>${hhmm(c.primeira)}</td><td>${hhmm(c.ultima)}</td><td>${c.mediaMin != null ? durTxt(c.mediaMin) : "—"}</td><td>${sit}${c.semRastreador ? ' <span class="tag yel">sem rastreador</span>' : c.semHistorico ? ' <span class="tag yel">sem histórico</span>' : ""}${c.primSemSinal ? ' <span class="tag yel" title="Posições do SEC/Guardian">primário sem sinal · usando secundário</span>' : c.viaSec ? ' <span class="tag" title="Buracos do primário completados com o secundário">+ secundário</span>' : ""}</td></tr>`;
+      <td>${(c.viagens || []).length > 1 ? c.viagens.map((v, i) => `${i + 1}ª ${hhmm(v[0])}${v[1] ? "–" + hhmm(v[1]) : ""}`).join("<br>") : hhmm(c.saida)}</td><td>${hhmm(c.primeira)}</td><td>${hhmm(c.ultima)}</td><td>${c.mediaMin != null ? durTxt(c.mediaMin) : "—"}</td><td>${sitEng}${aberto ? "" : sit}${histEng ? " " + histEng : ""}${c.semRastreador ? ' <span class="tag yel">sem rastreador</span>' : c.semHistorico ? ' <span class="tag yel">sem histórico</span>' : ""}${c.primSemSinal ? ' <span class="tag yel" title="Posições do SEC/Guardian">primário sem sinal · usando secundário</span>' : c.viaSec ? ' <span class="tag" title="Buracos do primário completados com o secundário">+ secundário</span>' : ""}</td><td>${colProb}</td></tr>`;
     if (ab) {
       const bt = (acao, x, txt) => `<button class="mini" data-acao="${acao}" data-c15="${esc(x.c15)}">${txt}</button>`;
       const linhaCli = (x) => {
@@ -626,7 +635,7 @@ function renderEntregas() {
       const temMovidos = c.itens.some((x) => x.trocaMotivo === "2saida" || x.trocaMotivo === "problema");
       const renomear = !LEITURA && temMovidos ? `<div style="margin:6px 0">Placa desta lista: <input class="entIn" id="rn_${esc(c.veicId)}" list="placasEnt" value="${esc(c.placa)}" style="width:100px"> <button class="mini" data-acao="renomearPlaca" data-placa="${esc(c.placa)}" data-id="${esc(c.veicId)}">trocar</button> <span class="mut">(muda todos os clientes de 2ª saída / problema que estão nesta placa)</span></div>` : "";
       const grupos = c.rotas.length ? c.rotas : [{ rota: "", n: c.itens.length }];
-      h += `<tr><td colspan="8" style="padding:4px 4px 10px 28px">${renomear}${grupos.map((g) => {
+      h += `<tr><td colspan="9" style="padding:4px 4px 10px 28px">${renomear}${grupos.map((g) => {
         const its = c.itens.filter((x) => (x.rota || "") === g.rota);
         const cab = g.rota ? `<div style="margin:6px 0 4px"><b>Rota ${esc(g.rota)}</b> <span class="mut">(${its.length} clientes${g.trocadaDe && !its.some((x) => x.trocaMotivo === "2saida" || x.trocaMotivo === "problema") ? `, lançada em ${esc(g.trocadaDe)}` : ""})</span>
           ${LEITURA || its.every((x) => x.trocaMotivo === "2saida" || x.trocaMotivo === "problema") ? "" : ` · placa que fez a rota: <input class="entIn" id="tp_${esc(g.rota)}" list="placasEnt" value="${esc(c.placa)}" style="width:100px"> <button class="mini" data-acao="trocarPlaca" data-rota="${esc(g.rota)}">trocar</button>`}</div>` : "";
@@ -643,10 +652,22 @@ function renderEntregas() {
     </div>
     <p class="mut"><b>Feito</b> = o Unitrac registrou (o carro parou no raio do cliente) ou você clicou em <b>Confirmar</b>. O resto fica <b>não feito</b>. A dica ao lado (ex.: "carro parou a 300 m") ajuda a decidir. <b>2ª saída</b> e <b>Problema</b> passam o cliente para outra placa (pode ser fictícia, ex.: AAA-1111, e depois você troca pela certa).</p>
     <datalist id="placasEnt">${[...new Set((S.brutos?.mapa?.veiculos || []).filter((v) => !/SECUND/i.test(v.grupo || "")).map((v) => v.placa))].sort().map((p) => `<option value="${esc(p)}">`).join("")}</datalist>
-    <table><tr><th>Placa</th><th>Entregas</th><th>Faltam</th><th>Saiu da base</th><th>1ª entrega</th><th>Última</th><th>Tempo médio</th><th>Situação</th></tr>
+    <table><tr><th>Placa</th><th>Entregas</th><th>Faltam</th><th>Saiu da base</th><th>1ª entrega</th><th>Última</th><th>Tempo médio</th><th>Situação</th><th>Problema</th></tr>
     ${e.carros.map(linhaCarro).join("")}</table>`;
 }
 
+const diaHoje = () => +new Date(new Date().toDateString());
+async function marcarEnguico(acao, placa) {
+  const agora = new Date().toTimeString().slice(0, 5);
+  if (!confirm(acao === "carroEnguicado" ? `Confirmar que o ${placa} está ENGUIÇADO (desde ${agora})?` : `Confirmar que o problema do ${placa} foi RESOLVIDO e ele voltou para a rota (${agora})?`)) return;
+  const { enguicos = {} } = await chrome.storage.local.get("enguicos");
+  const k = `${diaHoje()}|${placa}`, lista = enguicos[k] || [];
+  if (acao === "carroEnguicado") lista.push({ ini: Date.now(), fim: null });
+  else { const a = lista.find((x) => !x.fim); if (a) a.fim = Date.now(); }
+  enguicos[k] = lista;
+  for (const kk of Object.keys(enguicos)) if (+kk.split("|")[0] < diaHoje() - 30 * 864e5) delete enguicos[kk];
+  await chrome.storage.local.set({ enguicos });
+}
 async function acaoEntregas(acao, b) {
   const dia0 = +new Date(new Date().toDateString());
   if (acao === "trocarPlaca") {

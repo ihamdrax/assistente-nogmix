@@ -73,7 +73,7 @@ async function lerCompartilhado() {
     const j = await r.json();
     if (!j?.em || j.em === compartilhadoEm) return;
     const { config: atual } = await chrome.storage.local.get("config");
-    await chrome.storage.local.set({ somenteLeitura: true, compartilhadoEm: j.em, dispensados: j.dispensados || [], motivos: j.motivos || {}, aprendidos: j.aprendidos || [], config: j.config || atual, trocasPlaca: j.trocasPlaca || {}, statusCli: j.statusCli || {}, cliAprendidos: j.cliAprendidos || {} });
+    await chrome.storage.local.set({ somenteLeitura: true, compartilhadoEm: j.em, dispensados: j.dispensados || [], motivos: j.motivos || {}, aprendidos: j.aprendidos || [], config: j.config || atual, trocasPlaca: j.trocasPlaca || {}, statusCli: j.statusCli || {}, enguicos: j.enguicos || {}, cliAprendidos: j.cliAprendidos || {} });
     if (JSON.stringify(j.config || atual) !== JSON.stringify(atual)) await agendar();
   } catch {}
 }
