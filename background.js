@@ -54,13 +54,15 @@ chrome.runtime.onInstalled.addListener(async () => {
 });
 chrome.runtime.onStartup.addListener(agendar);
 chrome.runtime.onMessage.addListener((m, _s, responder) => {
+  if (m?.tipo === "checarConflito") { checarConflito(m.chaves || []).then((c) => responder({ ok: true, conflitos: c })).catch((e) => responder({ ok: false, erro: String(e.message || e) })); return true; }
+  if (m?.tipo === "syncAgora") { syncar().then(() => responder(true)); return true; }
   if (m?.tipo === "reagendar") { agendar().then(() => responder(true)); return true; }
   if (m?.tipo === "atualizarMapa") { Promise.allSettled([coletar("veiculos"), coletar("mapa")]).then(() => responder(true)); return true; }
   if (m?.tipo === "coletarAgora") { Promise.allSettled([coletar("veiculos"), coletar("historico"), coletar("noticias"), coletar("mapa")]).then(() => responder(true)); return true; }
 });
 
 const ocupado = {};
-chrome.alarms.onAlarm.addListener((a) => (a.name === "versao" ? verificarVersao().then(lerCompartilhado).then(syncar) : coletar(a.name)));
+chrome.alarms.onAlarm.addListener((a) => (a.name === "versao" ? verificarVersao().then(lerCompartilhado).then(syncarSeHora) : coletar(a.name)));
 
 // ---------------- Compartilhamento online (GitHub, criptografado) ----------------
 async function statusOnline(x) { const { onlineStatus = {} } = await chrome.storage.local.get("onlineStatus"); await chrome.storage.local.set({ onlineStatus: { ...onlineStatus, ...x } }); }
@@ -78,7 +80,7 @@ async function syncar() {
       const flatRemoto = remoto.dados?.flat || {};
       const agora = Date.now();
       // sem token: só recebe (o que foi mexido aqui não vale)
-      const meu = online.token ? marcarLocais(local, syncMeta?.flat || null, agora) : {};
+      const meu = online.token ? marcarLocais(local, syncMeta?.flat || null, agora, online.nome || "") : {};
       const junto = juntar(flatRemoto, meu, agora);
       if (online.token && JSON.stringify(junto) !== JSON.stringify(flatRemoto)) {
         const ok = await gravarRemoto(online.token, online.senha, { v: 2, em: new Date(agora).toISOString(), flat: junto }, remoto.sha);
@@ -100,6 +102,20 @@ async function syncar() {
   finally { syncRodando = false; if (syncDeNovo) { syncDeNovo = false; setTimeout(() => syncar(), 500); } }
 }
 let envioT = null;
+// Yago 18/12: sincroniza a cada 5 minutos (e logo depois de uma alteração sua, para os outros verem e o aviso de conflito funcionar)
+async function syncarSeHora() {
+  const { syncMeta } = await chrome.storage.local.get("syncMeta");
+  if (!syncMeta?.em || Date.now() - syncMeta.em >= 5 * 60000 - 5000) await syncar();
+}
+// antes de você alterar: alguém mexeu nesses itens depois da última sincronização daqui?
+async function checarConflito(chaves) {
+  const { online, syncMeta } = await chrome.storage.local.get(["online", "syncMeta"]);
+  if (!online?.token || !online?.senha) return [];
+  const remoto = await lerRemoto(online.token, online.senha);
+  const rf = remoto.dados?.flat || {}, mf = syncMeta?.flat || {};
+  return chaves.map((k) => ({ k, r: rf[k], m: mf[k] })).filter(({ r, m }) => r && r.t > (m?.t ?? -1) && r.t > 0)
+    .map(({ k, r }) => ({ k, t: r.t, por: r.por || "", apagado: r.v == null }));
+}
 chrome.storage.onChanged.addListener((m) => {
   if ("online" in m || (CHAVES_COMP.some((k) => k in m) && Date.now() - aplicadoEm > 1500)) { clearTimeout(envioT); envioT = setTimeout(() => syncar(), 2000); }
 });

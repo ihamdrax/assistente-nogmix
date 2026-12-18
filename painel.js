@@ -90,7 +90,7 @@ function render(cfg) {
     Mapa do Acompanhamento: ${S.brutos?.mapa ? `${S.brutos.mapa.veiculos.length} rastreadores, ${S.brutos.mapa.clientes.length} clientes, STOPs de ${Object.keys(S.brutos.mapa.stops || {}).length} carros, ${(S.brutos.mapa.poligonos || []).length} cercas` : "ainda não lido"}<br>
     Rastro: ${rv.length} rastreadores, ${rv.filter((v) => v.ult - v.desde >= 30 * 60000).length} parados há 30+ min, base ${S.rastros?.base ? "conhecida" : "ainda não"}.`;
 
-  if ($("c_onl") && !["on_token", "on_senha"].includes(document.activeElement?.id)) $("c_onl").textContent = textoOnline();
+  if ($("c_onl") && !["on_token", "on_senha", "on_nome"].includes(document.activeElement?.id)) $("c_onl").textContent = textoOnline();
   renderNoticias(cfg);
   marcarVistas();
 
@@ -117,8 +117,9 @@ function render(cfg) {
       <h2>Atualização online</h2><p class="mut">Nos outros computadores: clique em "Atualizar agora" e, na primeira vez, escolha a pasta "Assistente NOGMIX" (onde a extensão foi extraída) e permita editar. Depois disso a extensão se atualiza sozinha a cada 10 minutos quando houver versão nova (com o painel aberto).</p>
       <p><button class="btn" data-acao="atualizarOnline">Atualizar agora</button> <button class="btn" data-acao="escolherPastaExt">Escolher a pasta de novo</button> <span id="c_online" class="mut"></span></p>
       <h2>Compartilhamento online</h2><p class="mut">Suas marcações (enguiçado, socorro, confirmar, trocas de placa, remoções, motivos) vão online para os outros computadores, criptografadas.
-        <b>Computadores que podem alterar:</b> token do GitHub + senha (o mesmo token e a mesma senha em todos). <b>Só visualizar:</b> só a senha, token vazio. Atualiza a cada minuto; quando duas pessoas mexem, vale a alteração mais recente de cada item.</p>
+        <b>Computadores que podem alterar:</b> token do GitHub + senha (o mesmo token e a mesma senha em todos). <b>Só visualizar:</b> só a senha, token vazio. Atualiza a cada 5 minutos (e logo depois de cada alteração sua). Se outra pessoa já mexeu no mesmo item, aparece um aviso para atualizar a página ou alterar assim mesmo.</p>
       <label class="campo">Token do GitHub (nos computadores que podem alterar)</label><input type="password" id="on_token" class="entIn" style="width:420px" placeholder="${S.online?.token ? "•••••• (salvo; deixe vazio para manter)" : "github_pat_..."}" autocomplete="off">
+      <label class="campo">Nome deste computador (aparece no aviso quando alguém mexe na mesma coisa)</label><input id="on_nome" class="entIn" style="width:260px" value="${esc(S.online?.nome || "")}" placeholder="ex.: Yago, Monitoramento 2" autocomplete="off">
       <label class="campo">Senha do compartilhamento (a mesma em todos os computadores)</label><input type="password" id="on_senha" class="entIn" style="width:260px" placeholder="${S.online?.senha ? "•••••• (salva; deixe vazio para manter)" : ""}" autocomplete="off">
       <p><button class="btn" data-acao="salvarOnline">Salvar</button> ${S.online?.token ? '<button class="btn" data-acao="tirarToken">Tirar o token (só visualizar)</button>' : ""} <span id="c_onl" class="mut">${esc(textoOnline())}</span></p>
       <p><button class="btn" data-acao="exportarDados">Salvar backup</button> <button class="btn" data-acao="importarDados">Restaurar backup</button> <input type="file" id="c_arquivo" accept=".json" style="display:none"> <span id="c_bkp" class="mut"></span></p>`;
@@ -276,10 +277,12 @@ document.addEventListener("click", async (ev) => {
   if (b.dataset.aba) { aba = localStorage.aba = b.dataset.aba; vistasAoAbrir = null; chaveNoticias = ""; if (E) renderNoticias({ ...PADRAO, ...(S.config || {}) }); marcarVistas(); nav(); return; }
   const acao = b.dataset.acao;
   if (acao === "abrirCarro") { const k = b.dataset.id; entAbertos.has(k) ? entAbertos.delete(k) : entAbertos.add(k); return renderEntregas(); }
+  const chavesC = chavesDaAcao(acao, b);
+  if (chavesC.length && !LEITURA && !(await semConflito(chavesC))) return;
   if (acao === "salvarOnline" || acao === "tirarToken") {
     const o = { ...(S.online || {}) };
     if (acao === "tirarToken") delete o.token;
-    else { const t = $("on_token").value.trim(), sn = $("on_senha").value; if (t) o.token = t; if (sn) o.senha = sn; }
+    else { const t = $("on_token").value.trim(), sn = $("on_senha").value; if (t) o.token = t; if (sn) o.senha = sn; o.nome = $("on_nome").value.trim(); }
     if (!o.senha) { $("c_onl").textContent = "Escreva a senha do compartilhamento."; return; }
     await chrome.storage.local.set({ online: o, ...(o.token ? { somenteLeitura: false } : {}), onlineStatus: {} });
     $("on_token").value = ""; $("on_senha").value = "";
@@ -682,6 +685,35 @@ function textoOnline() {
   if (!o.senha) return "Desligado.";
   const papel = o.token ? "Pode alterar" : "Só visualização";
   return `${papel}. ${st.erro ? "⚠️ " + st.erro : o.token ? (st.lido ? "Sincronizado " + h(st.lido) + (st.enviado ? ", último envio " + h(st.enviado) : "") + "." : "Sincronizando…") : st.versaoDe ? "Marcações de " + new Date(st.versaoDe).toLocaleString("pt-BR", { hour: "2-digit", minute: "2-digit" }) + " (lido " + h(st.lido) + ")." : "Aguardando…"}`;
+}
+// Itens compartilhados que cada botão altera (para o aviso de conflito)
+function chavesDaAcao(acao, b) {
+  const d = diaHoje(), c15 = b.dataset.c15, carros = S.entregas?.carros || [];
+  const cliDoCarro = (id) => (carros.find((o) => o.veicId === id)?.itens || []).map((x) => `trocasPlaca|${d}|c:${x.c15}`);
+  switch (acao) {
+    case "dispensar": case "restaurar": return [`dispensados|${b.dataset.id}`, `motivos|${b.dataset.id}`];
+    case "trocarPlaca": return [`trocasPlaca|${d}|${b.dataset.rota}`];
+    case "renomearPlaca": return cliDoCarro(b.dataset.id);
+    case "cliConfirmar": case "cliDesfazer": case "cliPendente": return [`statusCli|${d}|${c15}`];
+    case "cli2saida": case "cliProblema": case "cliVoltar": return [`trocasPlaca|${d}|c:${c15}`];
+    case "carroEnguicado": case "carroResolvido": return [`enguicos|${d}|${b.dataset.placa}`];
+    case "carroSocorro": return [`enguicos|${d}|${b.dataset.placa}`, ...cliDoCarro(b.dataset.id)];
+    case "desfazerSocorro": return [`enguicos|${d}|${b.dataset.placa}`, ...carros.filter((o) => o.socorro).flatMap((o) => o.itens).filter((x) => x.trocadaDe === b.dataset.placa).map((x) => `trocasPlaca|${d}|c:${x.c15}`)];
+  }
+  return [];
+}
+async function semConflito(chaves) {
+  if (!S.online?.token) return true;
+  let r;
+  try { r = await chrome.runtime.sendMessage({ tipo: "checarConflito", chaves }); } catch { return true; }
+  if (!r?.ok || !r.conflitos?.length) return true; // sem internet: segue (sincroniza depois)
+  const c = r.conflitos.sort((a, b) => b.t - a.t)[0];
+  const quem = c.por ? `"${c.por}"` : "Outro computador";
+  const ok = confirm(`⚠️ ${quem} já alterou isso às ${new Date(c.t).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })} e esta tela ainda não tem essa alteração.\n\nOK = alterar assim mesmo (a sua vale)\nCancelar = atualizar a página com a versão nova`);
+  if (ok) return true;
+  await chrome.runtime.sendMessage({ tipo: "syncAgora" }).catch(() => {});
+  location.reload();
+  return false;
 }
 const diaHoje = () => +new Date(new Date().toDateString());
 async function marcarSocorro(acao, b) {

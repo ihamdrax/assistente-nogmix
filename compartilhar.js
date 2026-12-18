@@ -55,12 +55,12 @@ export function desachatar(flat) {
 }
 const igual = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 // o que mudou aqui desde a última sincronização ganha o horário de agora
-export function marcarLocais(local, meta, agora = Date.now()) {
+export function marcarLocais(local, meta, agora = Date.now(), por = "") {
   const cur = achatar(local);
-  if (!meta) return Object.fromEntries(Object.entries(cur).map(([k, v]) => [k, { v, t: 0 }])); // 1ª vez: o que já está online ganha
+  if (!meta) return Object.fromEntries(Object.entries(cur).map(([k, v]) => [k, { v, t: 0, por }])); // 1ª vez: o que já está online ganha
   const out = { ...meta };
-  for (const [k, v] of Object.entries(cur)) if (!meta[k] || !igual(meta[k].v, v)) out[k] = { v, t: agora };
-  for (const [k, e] of Object.entries(meta)) if (e.v != null && !(k in cur)) out[k] = { v: null, t: agora };
+  for (const [k, v] of Object.entries(cur)) if (!meta[k] || !igual(meta[k].v, v)) out[k] = { v, t: agora, por };
+  for (const [k, e] of Object.entries(meta)) if (e.v != null && !(k in cur)) out[k] = { v: null, t: agora, por };
   return out;
 }
 export function juntar(a, b, agora = Date.now()) {
