@@ -141,9 +141,11 @@ export function montarEntregas(mapa0, posicoes, extras = {}, agora = new Date())
   const g = polis.find((p) => /GARAGEM/i.test(p.grupo || ""));
   const basePt = g ? g.pontos.reduce((s, [y, x]) => [s[0] + y / g.pontos.length, s[1] + x / g.pontos.length], [0, 0]) : [-22.8131, -43.3276];
   const porVeic = {};
-  for (const c of mapa.clientes) (porVeic[c.veicId] = porVeic[c.veicId] || []).push(c);
+  // socorro: os clientes vão para o carro que socorreu, mas numa lista separada ("RJL-0A12 Socorro")
+  for (const c of mapa.clientes) { const k = c.trocaMotivo === "socorro" ? c.veicId + "#socorro" : c.veicId; (porVeic[k] = porVeic[k] || []).push(c); }
   const doDia = posicoes?.dia === dia0;
-  for (const [veicId, clis] of Object.entries(porVeic)) {
+  for (const [chave, clis] of Object.entries(porVeic)) {
+    const veicId = clis[0].veicId, ehSocorro = chave.endsWith("#socorro");
     const prim = doDia ? posicoes.carros?.[veicId]?.pts || [] : [];
     const secs = doDia ? (posicoes.fontes?.[veicId] || []).map((id) => posicoes.carros?.[id]?.pts || []).filter((x) => x.length) : [];
     const junto = juntarFontes(prim, secs);
@@ -210,7 +212,8 @@ export function montarEntregas(mapa0, posicoes, extras = {}, agora = new Date())
     const durs = comHora.filter((x) => x.min != null && !x.noLocal).map((x) => x.min);
     const rotas = {};
     for (const c of clis) if (c.rota) rotas[c.rota] = rotas[c.rota] || { rota: c.rota, n: 0, trocadaDe: c.trocadaDe || "" }, rotas[c.rota].n++;
-    res.carros.push({ veicId, placa: clis[0].veiculo || v?.placa || veicId, semRastreador: veicId.startsWith("sem:"), rotas: Object.values(rotas), itens, total: clis.length, feitas, provaveis: prov, faltam,
+    const placaReal = clis[0].veiculo || v?.placa || veicId;
+    res.carros.push({ veicId: chave, placa: ehSocorro ? placaReal + " Socorro" : placaReal, placaReal, socorro: ehSocorro, socorroDe: ehSocorro ? [...new Set(clis.map((c) => c.trocadaDe))].join(", ") : "", semRastreador: veicId.startsWith("sem:"), rotas: Object.values(rotas), itens, total: clis.length, feitas, provaveis: prov, faltam,
       saida, retorno, viagens: viagens.map((v) => [v.saida, v.volta]), primeira: comHora[0]?.chegada || null, ultima: comHora.length ? comHora[comHora.length - 1].chegada : null,
       mediaMin: durs.length ? Math.round(durs.reduce((s, x) => s + x, 0) / durs.length) : null,
       semHistorico: !pts.length, viaSec: junto.usouSec, primSemSinal: !!(secs.length && (!prim.length || agora.getTime() - (dia0 + prim[prim.length - 1][0] * 1000) > 30 * 60000)), ultPos: pts.length ? dia0 + pts[pts.length - 1][0] * 1000 : null });
