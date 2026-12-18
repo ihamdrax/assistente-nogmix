@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Assistente NOGMIX",
-  "version": "1.27",
+  "version": "1.27.1",
   "description": "Lê o Unitrac e o X e resume alertas, áreas de perigo, veículos sem sinal e notícias.",
   "permissions": [
     "alarms",

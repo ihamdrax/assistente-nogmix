@@ -351,13 +351,22 @@ function tabelaParadas(titulo, itens, linha, vazio) {
     ? `<table><tr><th>Veículo</th><th>Parado</th><th>Horário</th><th>Local</th><th></th><th></th></tr>${itens.map(linha).join("")}</table>`
     : `<div class="vazio">${vazio}</div>`);
 }
+// cada cliente num bloco (nome + endereço menor embaixo), com espaço entre clientes do mesmo lugar
+function blocosLocal(txt) {
+  const blocos = [];
+  for (const l of txt.split("\n")) {
+    if (l.startsWith("\t") && blocos.length) blocos[blocos.length - 1] += `<div class="mut" style="font-size:11px;margin-top:1px">${esc(l.slice(1))}</div>`;
+    else blocos.push(esc(l));
+  }
+  return blocos.map((b, i) => `<div style="${i < blocos.length - 1 ? "margin-bottom:9px" : ""}">${b}</div>`).join("");
+}
 function renderParadas() {
   if (document.activeElement?.classList.contains("motivo")) return; // não apaga o motivo que está sendo digitado
   const motivos = S.motivos || {};
   const lista = E.paradas.filter((p) => filtros.verDispP || !p.dispensado);
   const linha = (p) => `<tr class="${p.dispensado ? "dim" : p.nivel}"><td><b>${esc(p.veiculo)}</b></td>
     <td><span class="tag ${p.nivel === "perigo" ? "red" : "yel"}">${p.degrauTxt}</span>${p.ativa ? ' <span class="tag">parado agora</span>' : ""}</td>
-    <td>${p.inicio}${p.fim ? " às " + p.fim + (p.min ? ` <b>(${Math.floor(p.min / 60) ? Math.floor(p.min / 60) + "h" + String(p.min % 60).padStart(2, "0") + "m" : p.min + "m"})</b>` : "") : ""}</td><td>${(p.localDet || p.local || p.areas || "").split("\n").map((l) => l.startsWith("\t") ? `<span class="mut" style="font-size:12px">${esc(l.slice(1))}</span>` : esc(l)).join("<br>")}${p.aprendido ? ` <span class="tag">📘 ${esc(p.aprendido)}</span>` : ""}</td><td><a href="${p.mapa}" target="_blank">mapa</a></td>
+    <td>${p.inicio}${p.fim ? " às " + p.fim + (p.min ? ` <b>(${Math.floor(p.min / 60) ? Math.floor(p.min / 60) + "h" + String(p.min % 60).padStart(2, "0") + "m" : p.min + "m"})</b>` : "") : ""}</td><td>${blocosLocal(p.localDet || p.local || p.areas || "")}${p.aprendido ? ` <span class="tag">📘 ${esc(p.aprendido)}</span>` : ""}</td><td><a href="${p.mapa}" target="_blank">mapa</a></td>
     <td style="white-space:nowrap">${p.dispensado ? `<span class="mut">${esc(motivos[p.id] || (p.auto ? "aprendido" : "sem motivo"))}</span> ${p.auto ? "" : botaoDisp(p.id, true)}`
       : LEITURA ? "" : `<input class="motivo" data-motivo="${esc(p.id)}" placeholder="motivo (opcional)"> <button class="mini" data-acao="dispensar" data-id="${esc(p.id)}">Remover</button>`}${p.complexa ? ' <span class="complexa">rota complexa</span>' : ""}</td></tr>`;
   $("paradas").innerHTML = `<div class="filtros">${botaoAtualizar()} <label><input type="checkbox" data-filtro="verDispP" ${filtros.verDispP ? "checked" : ""}> mostrar removidas</label>
