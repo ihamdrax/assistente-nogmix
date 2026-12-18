@@ -4,7 +4,7 @@ import { aprender } from "./aprender.js";
 import { chaveTroca, chaveCli, fmtPlaca } from "./entregas.js";
 import { localDe } from "./geo.js";
 
-const ABAS = [["resumo", "Resumo"], ["perigo", "Áreas de perigo"], ["alertas", "Alertas do dia"], ["veiculos", "Veículos / Offline"], ["paradas", "Paradas"], ["desvios", "Desvios de rota"], ["entregas", "Entregas"], ["noticias", "Notícias"], ["config", "Configurações"]];
+const ABAS = [["resumo", "Resumo"], ["perigo", "Áreas de perigo"], ["alertas", "Alertas do dia"], ["veiculos", "Veículos / Offline"], ["paradas", "Paradas"], ["desvios", "Desvios de rota"], ["entregas", "Entregas"], ["rastreadores", "Rastreadores"], ["noticias", "Notícias"], ["config", "Configurações"]];
 let aba = localStorage.aba || "resumo";
 let LEITURA = false; // computador só de visualização (registros vêm do computador principal)
 let E = null, S = {}, COM = null; // COM = comunidades (grande: lido só quando muda)
@@ -16,7 +16,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 const $ = (id) => document.getElementById(id);
 
 async function carregar() {
-  S = await chrome.storage.local.get(["brutos", "erros", "coletas", "dispensados", "config", "rastros", "motivos", "aprendidos", "velocidades", "somenteLeitura", "mestre", "compartilhadoEm", "entregas", "trocasPlaca", "enguicos", "online", "onlineStatus"]);
+  S = await chrome.storage.local.get(["brutos", "erros", "coletas", "dispensados", "config", "rastros", "motivos", "aprendidos", "velocidades", "somenteLeitura", "mestre", "compartilhadoEm", "entregas", "trocasPlaca", "enguicos", "online", "onlineStatus", "rastReg"]);
   LEITURA = !!S.somenteLeitura && !S.mestre;
   const cfg = { ...PADRAO, ...(S.config || {}) };
   if (!COM || COM.em !== (await chrome.storage.local.get("comunidadesEm")).comunidadesEm) {
@@ -29,7 +29,7 @@ async function carregar() {
 
 function nav() {
   const r = E?.resumo || {};
-  const n = { perigo: r.perigoAbertos, noticias: E ? E.noticias.filter((x) => !x.dispensado && !vistas.has(x.id)).length : 0, veiculos: r.offlinePrimarios, paradas: E ? E.paradas.filter((x) => x.ativa && !x.dispensado).length : 0, desvios: E ? (E.desvios || []).filter((x) => !x.dispensado).length : 0 };
+  const n = { perigo: r.perigoAbertos, noticias: E ? E.noticias.filter((x) => !x.dispensado && !vistas.has(x.id)).length : 0, veiculos: r.offlinePrimarios, paradas: E ? E.paradas.filter((x) => x.ativa && !x.dispensado).length : 0, desvios: E ? (E.desvios || []).filter((x) => !x.dispensado).length : 0, rastreadores: E ? (E.rastreadores || []).filter((x) => !x.dispensado).length + Object.keys(S.rastReg || {}).length : 0 };
   $("nav").innerHTML = ABAS.map(([id, t]) => `<button data-aba="${id}" class="${id === aba ? "on" : ""}">${t}${n[id] ? `<span class="badge">${n[id]}</span>` : ""}</button>`).join("");
   document.querySelectorAll(".aba").forEach((s) => s.classList.toggle("on", s.id === aba));
 }
@@ -83,6 +83,7 @@ function render(cfg) {
   renderParadas();
   renderDesvios();
   renderEntregas();
+  renderRastreadores();
   const diag = $("diag") || Object.assign(document.createElement("div"), { id: "diag", className: "mut" });
   if (!diag.isConnected) { diag.style.marginTop = "24px"; $("config").appendChild(diag); }
   const rv = Object.values(S.rastros?.veic || {});
@@ -238,7 +239,7 @@ function renderModo() {
 chrome.storage.onChanged.addListener((mud) => { if (S.mestre && ["dispensados", "motivos", "aprendidos", "config", "trocasPlaca", "statusCli", "cliAprendidos", "enguicos"].some((k) => k in mud)) setTimeout(() => gravarCompartilhado(false), 500); });
 setTimeout(() => gravarCompartilhado(false), 1500);
 
-const CHAVES_BKP = ["dispensados", "motivos", "aprendidos", "config", "velocidades", "trocasPlaca", "statusCli", "cliAprendidos", "enguicos"];
+const CHAVES_BKP = ["dispensados", "motivos", "aprendidos", "config", "velocidades", "trocasPlaca", "statusCli", "cliAprendidos", "enguicos", "rastReg"];
 async function importarArquivo(ev) {
   const f = ev.target.files?.[0]; ev.target.value = "";
   if (!f) return;
@@ -263,6 +264,7 @@ async function importarArquivo(ev) {
       trocasPlaca: { ...(n.trocasPlaca || {}), ...(a.trocasPlaca || {}) },
       statusCli: { ...(n.statusCli || {}), ...(a.statusCli || {}) },
       enguicos: { ...(n.enguicos || {}), ...(a.enguicos || {}) },
+      rastReg: { ...(n.rastReg || {}), ...(a.rastReg || {}) },
       cliAprendidos: { ...(n.cliAprendidos || {}), ...(a.cliAprendidos || {}) },
     });
     if (!a.config && n.config) await chrome.runtime.sendMessage({ tipo: "reagendar" });
@@ -289,6 +291,7 @@ document.addEventListener("click", async (ev) => {
     $("c_onl").textContent = "Salvo. Sincronizando…";
     return;
   }
+  if (acao === "registrarRast" || acao === "apagarRast") { if (!LEITURA) await acaoRast(acao, b); return; }
   if (acao === "carroSocorro" || acao === "desfazerSocorro") { if (!LEITURA) await marcarSocorro(acao, b); return; }
   if (acao === "carroEnguicado" || acao === "carroResolvido") { if (!LEITURA) await marcarEnguico(acao, b.dataset.placa); return; }
   if (["trocarPlaca", "renomearPlaca", "cliConfirmar", "cliDesfazer", "cliPendente", "cli2saida", "cliProblema", "cliVoltar"].includes(acao)) { if (!LEITURA) await acaoEntregas(acao, b); return; }
@@ -706,6 +709,7 @@ function chavesDaAcao(acao, b) {
   const d = diaHoje(), c15 = b.dataset.c15, carros = S.entregas?.carros || [];
   const cliDoCarro = (id) => (carros.find((o) => o.veicId === id)?.itens || []).map((x) => `trocasPlaca|${d}|c:${x.c15}`);
   switch (acao) {
+    case "apagarRast": return [`rastReg|${b.dataset.id}`];
     case "dispensar": case "restaurar": return [`dispensados|${b.dataset.id}`, `motivos|${b.dataset.id}`];
     case "trocarPlaca": return [`trocasPlaca|${d}|${b.dataset.rota}`];
     case "renomearPlaca": return cliDoCarro(b.dataset.id);
@@ -804,6 +808,57 @@ document.addEventListener("keydown", (ev) => {
   if (ev.key !== "Enter" || !ev.target.classList?.contains("entIn")) return;
   ev.target.nextElementSibling?.click();
 });
+
+// ---------------- RASTREADORES ----------------
+const TIPOS_RAST = { semsinal: ["red", "Sem sinal 30+ min"], semrast: ["red", "Sem rastreador"], tensao: ["yel", "Variação elétrica"], bloqueio: ["red", "Bloqueio Guardian"], semsec: ["", "Sem secundário"], outro: ["", "Outro"] };
+function renderRastreadores() {
+  const el = $("rastreadores"); if (!el || !E) return;
+  if (["motivo", "entIn"].some((c) => document.activeElement?.classList.contains(c)) && el.contains(document.activeElement)) return;
+  const motivos = S.motivos || {};
+  // automáticos (alertas + mapa) + carros sem rastreador vistos na aba Entregas (troca de placa)
+  const auto = [...(E.rastreadores || [])];
+  const dia = new Date().toLocaleDateString("pt-BR");
+  for (const c of S.entregas?.carros || []) if (c.semRastreador) {
+    const id = `rast:semrast:${dia}:${c.placaReal || c.placa}|-`;
+    auto.push({ id, tipo: "semrast", placa: c.placaReal || c.placa, rastreador: "—", detalhe: `fazendo ${c.total} cliente${c.total > 1 ? "s" : ""} hoje sem rastreador (lançado na aba Entregas)`, emRota: true, dispensado: (S.dispensados || []).includes(id) });
+  }
+  const reg = Object.entries(S.rastReg || {}).map(([id, r]) => ({ ...r, id, manual: true }));
+  const lista = auto.filter((x) => filtros.verDispR || !x.dispensado);
+  const cont = (t) => auto.filter((x) => x.tipo === t && !x.dispensado).length + reg.filter((x) => x.tipo === t).length;
+  const tag = (t) => { const [cor, txt] = TIPOS_RAST[t] || ["", t]; return `<span class="tag ${cor}">${txt}</span>`; };
+  const linhaAuto = (x) => `<tr class="${x.dispensado ? "dim" : ""}"><td><b>${esc(x.placa)}</b></td><td>${esc(x.rastreador)}</td><td>${tag(x.tipo)}</td><td>${esc(x.detalhe)}</td>
+    <td>${x.emRota ? '<span class="tag blu">em rota</span>' : x.emRota === false ? '<span class="mut">sem rota</span>' : ""}</td>
+    <td style="white-space:nowrap">${x.dispensado ? `<span class="mut">${esc(motivos[x.id] || "removido")}</span> ${botaoDisp(x.id, true)}`
+      : LEITURA ? "" : `<input class="motivo" data-motivo="${esc(x.id)}" placeholder="observação (opcional)"> <button class="mini" data-acao="dispensar" data-id="${esc(x.id)}">Remover</button>`}</td></tr>`;
+  const linhaReg = (x) => `<tr><td><b>${esc(x.placa)}</b></td><td>${esc(x.rastreador || "")}</td><td>${tag(x.tipo)}</td><td>${esc(x.obs || "")} <span class="mut">· registrado ${esc(x.quando || "")}${x.por ? " por " + esc(x.por) : ""}</span></td><td></td>
+    <td>${LEITURA ? "" : `<button class="mini" data-acao="apagarRast" data-id="${esc(x.id)}">Remover</button>`}</td></tr>`;
+  const cab = "<tr><th>Placa</th><th>Rastreador</th><th>Problema</th><th>Detalhe</th><th></th><th></th></tr>";
+  const placas = [...new Set((S.brutos?.mapa?.veiculos || []).map((v) => v.placa))].sort();
+  el.innerHTML = `<div class="filtros">${botaoAtualizar()} <label><input type="checkbox" data-filtro="verDispR" ${filtros.verDispR ? "checked" : ""}> mostrar removidos</label>
+    <span class="mut">Tudo o que os alertas e o mapa mostram de problema de rastreador hoje. "Remover" tira da lista (com observação opcional). Use "Registrar" para anotar problemas que você sabe.</span></div>
+    <div class="cards">${["semsinal", "semrast", "tensao", "bloqueio", "semsec"].map((t) => `<div class="card ${cont(t) ? TIPOS_RAST[t][0] : ""}"><b>${cont(t)}</b><span>${TIPOS_RAST[t][1].toLowerCase()}</span></div>`).join("")}</div>
+    ${LEITURA ? "" : `<h2>Registrar</h2><div class="filtros"><input id="rg_placa" class="entIn" list="placasRast" placeholder="placa" style="width:110px">
+      <datalist id="placasRast">${placas.map((p) => `<option value="${esc(p)}">`).join("")}</datalist>
+      <select id="rg_rast" class="entIn"><option>PRIMÁRIO</option><option>SEC</option><option>GUARDIAN</option><option value="">—</option></select>
+      <select id="rg_tipo" class="entIn">${Object.entries(TIPOS_RAST).map(([k, [, t]]) => `<option value="${k}">${t}</option>`).join("")}</select>
+      <input id="rg_obs" class="entIn" placeholder="observação" style="width:340px"> <button class="mini" data-acao="registrarRast">Registrar</button></div>`}
+    <h2>Registrados por vocês</h2>${reg.length ? `<table>${cab}${reg.sort((a, b) => (b.em || 0) - (a.em || 0)).map(linhaReg).join("")}</table>` : '<div class="vazio">Nenhum registro.</div>'}
+    <h2>Detectados hoje</h2>${lista.length ? `<table>${cab}${lista.map(linhaAuto).join("")}</table>` : '<div class="vazio">Nenhum problema detectado. 👍</div>'}`;
+}
+async function acaoRast(acao, b) {
+  const { rastReg = {} } = await chrome.storage.local.get("rastReg");
+  if (acao === "apagarRast") {
+    if (!confirm("Remover este registro?")) return;
+    delete rastReg[b.dataset.id];
+  } else {
+    const placa = fmtPlaca($("rg_placa").value);
+    if (!placa) { $("rg_placa").focus(); return; }
+    const id = "r" + Date.now().toString(36);
+    rastReg[id] = { placa, rastreador: $("rg_rast").value, tipo: $("rg_tipo").value, obs: $("rg_obs").value.trim(), em: Date.now(), quando: new Date().toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }), por: S.online?.nome || "" };
+    $("rg_placa").value = ""; $("rg_obs").value = ""; document.activeElement?.blur();
+  }
+  await chrome.storage.local.set({ rastReg });
+}
 
 chrome.storage.onChanged.addListener(() => carregar());
 setInterval(carregar, 30000); // atualiza os tempos offline

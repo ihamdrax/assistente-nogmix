@@ -558,6 +558,7 @@ export function montarEstado(brutos, dispensados, cfg, agora, cercas) {
     frases.sort((x, y) => x[0].localeCompare(y[0]));
     return { veiculo: v, eventos: frases.map((f) => f[1]), perigo: evs.some((a) => a.nivel === "perigo" && !a.conhecido) };
   });
+  const rastreadores = montarRastreadores(montarVeiculos(veicL, empresa, agora, 30, brutos.rastros), alertas, brutos.mapa, comCli, dispensados, agora);
   const noticias = montarNoticias(brutos.posts || [], agora, cfg.horasNoticias, lugaresDasCercas(cercas), dispensados);
   const offPrim = offline.filter((v) => v.rastreador === "PRIMÁRIO");
   return {
@@ -570,6 +571,36 @@ export function montarEstado(brutos, dispensados, cfg, agora, cercas) {
       noticiasImportantes: noticias.filter((n) => n.alta && !n.dispensado).length,
     },
     perigo: perigo.reverse().map(js), atencao: atencao.reverse().map(js), alertas: [...alertas].reverse().map(js),
-    linhaTempo, offline, veiculos, noticias, paradas: mapaA.paradas, desvios: mapaA.desvios, rotas: mapaA.rotas,
+    linhaTempo, offline, veiculos, noticias, rastreadores, paradas: mapaA.paradas, desvios: mapaA.desvios, rotas: mapaA.rotas,
   };
+}
+
+// ---------------- Aba RASTREADORES (Yago 18/12): problemas de rastreador vistos nos alertas e no mapa ----------------
+// sem sinal 30+ min · variação elétrica (quantidade no dia) · bloqueio do Guardian · carro sem secundário (SEC ou Guardian)
+export function montarRastreadores(todos, alertas, mapa, comCli, dispensados, agora) {
+  const dia = agora.toLocaleDateString("pt-BR"), out = [];
+  const add = (tipo, placa, rastreador, detalhe, extra = {}) => {
+    const id = `rast:${tipo}:${dia}:${placa}|${rastreador}`;
+    out.push({ id, tipo, placa, rastreador, detalhe, emRota: comCli ? comCli.has(placa) : null, dispensado: dispensados.has(id), ...extra });
+  };
+  for (const v of todos) if (v.offlineMin != null && v.offlineMin >= 30)
+    add("semsinal", v.veiculo, v.rastreador, `sem sinal há ${tempoLegivel(v.offlineMin)} (última comunicação ${v.dataCom})`, { min: v.offlineMin });
+  const conta = (filtro) => {
+    const g = {};
+    for (const a of alertas.filter(filtro)) for (const r of a.rastreadores) { const k = a.veiculo + "|" + r; (g[k] = g[k] || []).push(a); }
+    return Object.entries(g).map(([k, l]) => [k.split("|"), l.sort((x, y) => x.data - y.data)]);
+  };
+  for (const [[placa, r], l] of conta((a) => a.tipo === "tensao"))
+    add("tensao", placa, r, `${l.length} alerta${l.length > 1 ? "s" : ""} de variação elétrica hoje (${hhmm(l[0].data)}${l.length > 1 ? " a " + hhmm(l[l.length - 1].data) : ""})`, { qtd: l.length });
+  for (const [[placa, r], l] of conta((a) => /BLOQUE/.test(semAcento(a.evento))))
+    add("bloqueio", placa, r, `${l.length} bloqueio${l.length > 1 ? "s" : ""} hoje: ${[...new Set(l.map((a) => a.evento))].join(" / ")} (${l.map((a) => hhmm(a.data)).join(", ")})`, { qtd: l.length });
+  if (mapa?.veiculos?.length) {
+    const nog = mapa.veiculos.filter((v) => /NOGMIX/i.test(v.empresa || ""));
+    const pb = (v) => placaBase(v.ident || v.placa, v.placa);
+    const comSec = new Set(nog.filter((v) => /SECUND|GUARDIAN/i.test((v.grupo || "") + " " + (v.ident || ""))).map(pb));
+    const ja = new Set();
+    for (const v of nog) if (!/SECUND/i.test(v.grupo || "") && !/GUARDIAN/i.test(v.ident || "") && !comSec.has(pb(v)) && !ja.has(pb(v)) && ja.add(pb(v))) add("semsec", pb(v), "PRIMÁRIO", "não tem SEC nem Guardian no Acompanhamento de Serviço");
+  }
+  const ordem = { semsinal: 0, bloqueio: 1, tensao: 2, semsec: 3 };
+  return out.sort((a, b) => ordem[a.tipo] - ordem[b.tipo] || (b.min || b.qtd || 0) - (a.min || a.qtd || 0) || a.placa.localeCompare(b.placa));
 }
