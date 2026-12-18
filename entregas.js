@@ -10,7 +10,7 @@ export function dist(a1, o1, a2, o2) {
   return Math.sqrt(x * x + y * y) * R;
 }
 
-export const LIM = { paradoRaio: 80, paradoMin: 3, provavelMin: 4, provavelDist: 400, baseDist: 400, longeBase: 1500 };
+export const LIM = { paradoRaio: 80, paradoMin: 3, provavelMin: 4, provavelDist: 400, baseDist: 400, longeBase: 1500, pertoDist: 200 };
 
 // "17/12/2026 05:28:10" -> Date (hora local do PC)
 export function dataGps(s) {
@@ -173,7 +173,7 @@ export function montarEntregas(mapa0, posicoes, extras = {}, agora = new Date())
     const fimDia = agora.getHours() >= 18;
     const placaR = clis[0]?.veiculo || "";
     const terminou = !!retorno && !(enguicos[`${dia0}|${placaR}`] || []).some((x) => !x.fim);
-    const itens = clis.map((c) => {
+    const itens0 = clis.map((c) => {
       const real = dataGps(c.realTxt);
       const manual = statusDia[`${dia0}|${c.c15}`]; // "confirmado" | "pendente" (botões da aba Entregas)
       const apr = cliApr[c.codigo];
@@ -202,6 +202,8 @@ export function montarEntregas(mapa0, posicoes, extras = {}, agora = new Date())
       st = manual === "confirmado" ? "confirmado" : manual === "pendente" ? "pendente" : stAuto === "feita" ? "feito" : "naofeito";
       // Yago 18/12: carro que voltou para a base depois da rota = rota terminada, o que faltava conta como feito.
       // Exceto: cliente de 2ª saída enquanto o carro só fez 1 viagem, e carro enguiçado (sem "Resolvido").
+      // Yago 18/12: parou até 200 m do cliente (ex.: rua sem acesso para o caminhão) = foi à área do cliente = feito.
+      if (st === "naofeito" && stAuto === "provavel" && d != null && d <= LIM.pertoDist) st = "perto";
       if (st === "naofeito" && terminou && !(((extras.trocas || {})[chaveCli(dia0, c.c15)]?.motivo === "2saida" || c.trocaMotivo === "2saida") && viagens.length < 2)) st = "finalizado";
       return { nome: c.nome, codigo: c.codigo, c15: c.c15, rota: c.rota || "", doc: c.doc || "", situacao: c.situacao, st, stAuto,
         aprendido: apr ? APRENDE[apr.tipo]?.nome || apr.tipo : "",
@@ -209,21 +211,31 @@ export function montarEntregas(mapa0, posicoes, extras = {}, agora = new Date())
         chegada: cheg, saida: seg && !seg.ultimo ? seg.fim : null,
         noLocal: !!(seg && seg.ultimo), min: seg ? Math.round(((seg.ultimo ? agora.getTime() : seg.fim) - cheg) / 60000) : null, dist: d, real: real ? +real : null };
     });
+    // Yago 18/12: um cliente com 2+ notas aparece uma vez só (vale o melhor status entre as notas)
+    const ORD = { feito: 0, confirmado: 1, perto: 2, finalizado: 3, pendente: 4, naofeito: 5 };
+    const porCli = new Map();
+    for (const x of itens0) {
+      const k = `${x.codigo || x.c15}|${x.rota}|${x.trocaMotivo}`, o = porCli.get(k);
+      if (!o) { porCli.set(k, { ...x, c15s: [x.c15], docs: x.doc ? [x.doc] : [] }); continue; }
+      o.c15s.push(x.c15); if (x.doc) o.docs.push(x.doc);
+      if ((ORD[x.st] ?? 9) < (ORD[o.st] ?? 9)) Object.assign(o, { ...x, c15s: o.c15s, docs: o.docs });
+    }
+    const itens = [...porCli.values()];
     itens.sort((a, b) => (a.chegada ?? 9e15) - (b.chegada ?? 9e15) || a.nome.localeCompare(b.nome));
     const n = (k) => itens.filter((x) => x.st === k).length;
-    const feitas = n("feito") + n("confirmado") + n("finalizado"), prov = n("confirmado"), faltam = itens.length - feitas;
-    const comHora = itens.filter((x) => x.chegada && (x.st === "feito" || x.st === "confirmado"));
+    const feitas = n("feito") + n("confirmado") + n("finalizado") + n("perto"), prov = n("confirmado"), faltam = itens.length - feitas;
+    const comHora = itens.filter((x) => x.chegada && (x.st === "feito" || x.st === "confirmado" || x.st === "perto"));
     const finalizados = n("finalizado");
     const v = (mapa.veiculos || []).find((x) => x.id === veicId);
     const durs = comHora.filter((x) => x.min != null && !x.noLocal).map((x) => x.min);
     const rotas = {};
     for (const c of clis) if (c.rota) rotas[c.rota] = rotas[c.rota] || { rota: c.rota, n: 0, trocadaDe: c.trocadaDe || "" }, rotas[c.rota].n++;
     const placaReal = clis[0].veiculo || v?.placa || veicId;
-    res.carros.push({ veicId: chave, placa: ehSocorro ? placaReal + " Socorro" : placaReal, placaReal, socorro: ehSocorro, socorroDe: ehSocorro ? [...new Set(clis.map((c) => c.trocadaDe))].join(", ") : "", semRastreador: veicId.startsWith("sem:"), rotas: Object.values(rotas), itens, finalizados, total: clis.length, feitas, provaveis: prov, faltam,
+    res.carros.push({ veicId: chave, placa: ehSocorro ? placaReal + " Socorro" : placaReal, placaReal, socorro: ehSocorro, socorroDe: ehSocorro ? [...new Set(clis.map((c) => c.trocadaDe))].join(", ") : "", semRastreador: veicId.startsWith("sem:"), rotas: Object.values(rotas), itens, finalizados, total: itens.length, feitas, provaveis: prov, faltam,
       saida, retorno, viagens: viagens.map((v) => [v.saida, v.volta]), primeira: comHora[0]?.chegada || null, ultima: comHora.length ? comHora[comHora.length - 1].chegada : null,
       mediaMin: durs.length ? Math.round(durs.reduce((s, x) => s + x, 0) / durs.length) : null,
       semHistorico: !pts.length, viaSec: junto.usouSec, primSemSinal: !!(secs.length && (!prim.length || agora.getTime() - (dia0 + prim[prim.length - 1][0] * 1000) > 30 * 60000)), ultPos: pts.length ? dia0 + pts[pts.length - 1][0] * 1000 : null });
-    res.total += clis.length; res.feitas += feitas; res.provaveis += prov; res.faltam += faltam;
+    res.total += itens.length; res.feitas += feitas; res.provaveis += prov; res.faltam += faltam;
   }
   res.carros.sort((a, b) => a.placa.localeCompare(b.placa));
   return res;
