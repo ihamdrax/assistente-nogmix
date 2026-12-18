@@ -16,7 +16,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 const $ = (id) => document.getElementById(id);
 
 async function carregar() {
-  S = await chrome.storage.local.get(["brutos", "erros", "coletas", "dispensados", "config", "rastros", "motivos", "aprendidos", "velocidades", "somenteLeitura", "mestre", "compartilhadoEm", "entregas", "trocasPlaca", "enguicos"]);
+  S = await chrome.storage.local.get(["brutos", "erros", "coletas", "dispensados", "config", "rastros", "motivos", "aprendidos", "velocidades", "somenteLeitura", "mestre", "compartilhadoEm", "entregas", "trocasPlaca", "enguicos", "online", "onlineStatus"]);
   LEITURA = !!S.somenteLeitura && !S.mestre;
   const cfg = { ...PADRAO, ...(S.config || {}) };
   if (!COM || COM.em !== (await chrome.storage.local.get("comunidadesEm")).comunidadesEm) {
@@ -90,6 +90,7 @@ function render(cfg) {
     Mapa do Acompanhamento: ${S.brutos?.mapa ? `${S.brutos.mapa.veiculos.length} rastreadores, ${S.brutos.mapa.clientes.length} clientes, STOPs de ${Object.keys(S.brutos.mapa.stops || {}).length} carros, ${(S.brutos.mapa.poligonos || []).length} cercas` : "ainda não lido"}<br>
     Rastro: ${rv.length} rastreadores, ${rv.filter((v) => v.ult - v.desde >= 30 * 60000).length} parados há 30+ min, base ${S.rastros?.base ? "conhecida" : "ainda não"}.`;
 
+  if ($("c_onl") && !["on_token", "on_senha"].includes(document.activeElement?.id)) $("c_onl").textContent = textoOnline();
   renderNoticias(cfg);
   marcarVistas();
 
@@ -115,8 +116,11 @@ function render(cfg) {
       <h2>Backup dos dados</h2><p class="mut">Guarda remoções, motivos, lugares aprendidos, configurações e histórico de velocidade num arquivo. Use para levar os dados para outro computador ou para a nova pasta.</p>
       <h2>Atualização online</h2><p class="mut">Nos outros computadores: clique em "Atualizar agora" e, na primeira vez, escolha a pasta "Assistente NOGMIX" (onde a extensão foi extraída) e permita editar. Depois disso a extensão se atualiza sozinha a cada 10 minutos quando houver versão nova (com o painel aberto).</p>
       <p><button class="btn" data-acao="atualizarOnline">Atualizar agora</button> <button class="btn" data-acao="escolherPastaExt">Escolher a pasta de novo</button> <span id="c_online" class="mut"></span></p>
-      <h2>Compartilhar com outros computadores</h2><p class="mut">No computador principal, clique abaixo e escolha a pasta da extensão no Google Drive ("Assistente NOGMIX"). Suas remoções, motivos, lugares aprendidos e configurações passam a ser gravados lá, e os outros computadores (com a pasta só como leitor) mostram tudo sem poder alterar.</p>
-      <p><button class="btn" data-acao="virarPrincipal">Este é o computador principal</button> <span id="c_comp" class="mut"></span></p>
+      <h2>Compartilhamento online</h2><p class="mut">Suas marcações (enguiçado, socorro, confirmar, trocas de placa, remoções, motivos) vão online para os outros computadores, criptografadas.
+        <b>Computador principal:</b> preencha o token do GitHub e a senha. <b>Outros computadores:</b> só a mesma senha (deixe o token vazio); eles atualizam a cada minuto e ficam só para visualizar.</p>
+      <label class="campo">Token do GitHub (só no computador principal)</label><input type="password" id="on_token" class="entIn" style="width:420px" placeholder="${S.online?.token ? "•••••• (salvo; deixe vazio para manter)" : "github_pat_..."}" autocomplete="off">
+      <label class="campo">Senha do compartilhamento (a mesma em todos os computadores)</label><input type="password" id="on_senha" class="entIn" style="width:260px" placeholder="${S.online?.senha ? "•••••• (salva; deixe vazio para manter)" : ""}" autocomplete="off">
+      <p><button class="btn" data-acao="salvarOnline">Salvar</button> ${S.online?.token ? '<button class="btn" data-acao="tirarToken">Tirar o token (virar visualização)</button>' : ""} <span id="c_onl" class="mut">${esc(textoOnline())}</span></p>
       <p><button class="btn" data-acao="exportarDados">Salvar backup</button> <button class="btn" data-acao="importarDados">Restaurar backup</button> <input type="file" id="c_arquivo" accept=".json" style="display:none"> <span id="c_bkp" class="mut"></span></p>`;
     $("c_arquivo").addEventListener("change", importarArquivo);
   }
@@ -272,6 +276,16 @@ document.addEventListener("click", async (ev) => {
   if (b.dataset.aba) { aba = localStorage.aba = b.dataset.aba; vistasAoAbrir = null; chaveNoticias = ""; if (E) renderNoticias({ ...PADRAO, ...(S.config || {}) }); marcarVistas(); nav(); return; }
   const acao = b.dataset.acao;
   if (acao === "abrirCarro") { const k = b.dataset.id; entAbertos.has(k) ? entAbertos.delete(k) : entAbertos.add(k); return renderEntregas(); }
+  if (acao === "salvarOnline" || acao === "tirarToken") {
+    const o = { ...(S.online || {}) };
+    if (acao === "tirarToken") delete o.token;
+    else { const t = $("on_token").value.trim(), sn = $("on_senha").value; if (t) o.token = t; if (sn) o.senha = sn; }
+    if (!o.senha) { $("c_onl").textContent = "Escreva a senha do compartilhamento."; return; }
+    await chrome.storage.local.set({ online: o, ...(o.token ? { somenteLeitura: false } : {}), onlineStatus: {} });
+    $("on_token").value = ""; $("on_senha").value = "";
+    $("c_onl").textContent = o.token ? "Salvo. Enviando…" : "Salvo. Lendo do computador principal…";
+    return;
+  }
   if (acao === "carroSocorro" || acao === "desfazerSocorro") { if (!LEITURA) await marcarSocorro(acao, b); return; }
   if (acao === "carroEnguicado" || acao === "carroResolvido") { if (!LEITURA) await marcarEnguico(acao, b.dataset.placa); return; }
   if (["trocarPlaca", "renomearPlaca", "cliConfirmar", "cliDesfazer", "cliPendente", "cli2saida", "cliProblema", "cliVoltar"].includes(acao)) { if (!LEITURA) await acaoEntregas(acao, b); return; }
@@ -663,6 +677,12 @@ function renderEntregas() {
     ${e.carros.map(linhaCarro).join("")}</table>`;
 }
 
+function textoOnline() {
+  const o = S.online || {}, st = S.onlineStatus || {}, h = (t) => (t ? new Date(t).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : "");
+  if (!o.senha) return "Desligado.";
+  const papel = o.token ? "Computador principal" : "Visualização";
+  return `${papel}. ${st.erro ? "⚠️ " + st.erro : o.token ? (st.enviado ? "Último envio " + h(st.enviado) + "." : "Ainda não enviou.") : st.versaoDe ? "Marcações de " + new Date(st.versaoDe).toLocaleString("pt-BR", { hour: "2-digit", minute: "2-digit" }) + " (lido " + h(st.lido) + ")." : "Aguardando…"}`;
+}
 const diaHoje = () => +new Date(new Date().toDateString());
 async function marcarSocorro(acao, b) {
   const de = b.dataset.placa, dia0 = diaHoje();

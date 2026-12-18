@@ -5,6 +5,7 @@ import { PADRAO, montarEstado, atualizarRastros, registrarVelocidades, placaBase
 import { CERCAS, CERCAS_INFO } from "./cercas.js";
 import { contextoMapa, trechosDoVeiculo } from "./trechos.js";
 import { KML_FACCOES, lerKmlComunidades } from "./comunidades.js";
+import { CHAVES_COMP, enviarOnline, lerOnline } from "./compartilhar.js";
 import { lerHistorico, campoInfo, dataGps, montarEntregas, aplicarTrocas } from "./entregas.js";
 
 
@@ -59,7 +60,39 @@ chrome.runtime.onMessage.addListener((m, _s, responder) => {
 });
 
 const ocupado = {};
-chrome.alarms.onAlarm.addListener((a) => (a.name === "versao" ? verificarVersao().then(lerCompartilhado) : coletar(a.name)));
+chrome.alarms.onAlarm.addListener((a) => (a.name === "versao" ? verificarVersao().then(lerCompartilhado).then(receberOnline) : coletar(a.name)));
+
+// ---------------- Compartilhamento online (GitHub, criptografado) ----------------
+async function statusOnline(x) { const { onlineStatus = {} } = await chrome.storage.local.get("onlineStatus"); await chrome.storage.local.set({ onlineStatus: { ...onlineStatus, ...x } }); }
+async function receberOnline() {
+  const { online } = await chrome.storage.local.get("online");
+  if (!online?.senha || online.token) return; // sem senha: não compartilha; com token: este é o principal
+  try {
+    const j = await lerOnline(online.senha);
+    if (!j) return statusOnline({ erro: "o computador principal ainda não enviou nada", lido: Date.now() });
+    const { compartilhadoEm, config: atual } = await chrome.storage.local.get(["compartilhadoEm", "config"]);
+    if (j.em !== compartilhadoEm) {
+      const novo = { somenteLeitura: true, compartilhadoEm: j.em };
+      for (const k of CHAVES_COMP) if (k in j) novo[k] = j[k];
+      await chrome.storage.local.set(novo);
+      if (j.config && JSON.stringify(j.config) !== JSON.stringify(atual)) await agendar();
+    }
+    await statusOnline({ erro: "", lido: Date.now(), versaoDe: j.em });
+  } catch (e) { await statusOnline({ erro: String(e.message || e), lido: Date.now() }); }
+}
+let envioT = null, enviando = false;
+async function enviarAgora() {
+  const { online } = await chrome.storage.local.get("online");
+  if (!online?.token || !online?.senha) return;
+  if (enviando) { clearTimeout(envioT); envioT = setTimeout(enviarAgora, 3000); return; }
+  enviando = true;
+  try { await enviarOnline(online.token, online.senha, await chrome.storage.local.get(CHAVES_COMP)); await statusOnline({ erro: "", enviado: Date.now() }); }
+  catch (e) { await statusOnline({ erro: String(e.message || e), tentou: Date.now() }); }
+  finally { enviando = false; }
+}
+chrome.storage.onChanged.addListener((m) => {
+  if (CHAVES_COMP.some((k) => k in m) || "online" in m) { clearTimeout(envioT); envioT = setTimeout(() => enviarAgora().catch(() => {}), 3000); }
+});
 
 // ---------------- Registros compartilhados ----------------
 // O computador principal grava compartilhado.json dentro da pasta da extensão (que fica no Google Drive).
