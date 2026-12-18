@@ -644,7 +644,9 @@ function renderEntregas() {
     const colSoc = c.socorro ? `<span class="tag yel">socorrendo ${esc(c.socorroDe)}</span>`
       : socorridoPor.length ? `<span class="tag yel">socorrido por ${esc(socorridoPor.join(", "))}</span>${LEITURA ? "" : ` <button class="mini" data-acao="desfazerSocorro" data-placa="${esc(c.placaReal || c.placa)}">desfazer</button>`}`
       : LEITURA || c.semRastreador && !c.total ? "" : `<button class="mini" data-acao="carroSocorro" data-placa="${esc(c.placaReal || c.placa)}" data-id="${esc(c.veicId)}">Socorro</button>`;
-    let h = `<tr class="${cls}" data-acao="abrirCarro" data-id="${esc(c.veicId)}" style="cursor:pointer"><td>${ab ? "▾" : "▸"} <b>${esc(c.placa)}</b></td>
+    // Yago 18/12: carro que terminou (voltou para a empresa ou fez todas as notas) = linha verde. Enguiçado não fica verde.
+    const terminou = !aberto && c.total > 0 && (c.retorno || c.faltam === 0);
+    let h = `<tr class="${terminou ? "fimEnt" : cls}" data-acao="abrirCarro" data-id="${esc(c.veicId)}" style="cursor:pointer"><td>${ab ? "▾" : "▸"} <b>${esc(c.placa)}</b></td>
       <td><b>${c.feitas}</b> de ${c.total}${c.provaveis ? ` <span class="mut">(${c.provaveis} confirmado${c.provaveis > 1 ? "s" : ""})</span>` : ""}</td>
       <td>${c.faltam ? `<b style="color:var(--yel)">${c.faltam}</b>` : "0"}</td>
       <td>${(c.viagens || []).length > 1 ? c.viagens.map((v, i) => `${i + 1}ª ${hhmm(v[0])}${v[1] ? "–" + hhmm(v[1]) : ""}`).join("<br>") : hhmm(c.saida)}</td><td>${hhmm(c.primeira)}</td><td>${hhmm(c.ultima)}</td><td>${c.mediaMin != null ? durTxt(c.mediaMin) : "—"}</td><td>${sitEng}${aberto ? "" : sit}${histEng ? " " + histEng : ""}${c.semRastreador ? ' <span class="tag yel">sem rastreador</span>' : c.semHistorico ? ' <span class="tag yel">sem histórico</span>' : ""}${c.primSemSinal ? ' <span class="tag yel" title="Posições do SEC/Guardian">primário sem sinal · usando secundário</span>' : c.viaSec ? ' <span class="tag" title="Buracos do primário completados com o secundário">+ secundário</span>' : ""}</td><td>${colProb}</td><td>${colSoc}</td></tr>`;
