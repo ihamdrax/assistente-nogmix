@@ -2,7 +2,7 @@ import { VIAS, CIDADES, BAIRROS } from "./lugares.js";
 import { localDe } from "./geo.js";
 import { contextoMapa, trechosDoVeiculo, avaliarTrecho } from "./trechos.js";
 import { lugarAprendido } from "./aprender.js";
-import { aplicarTrocas } from "./entregas.js";
+import { aplicarTrocas, BASE_LP } from "./entregas.js";
 // Interpreta os dados brutos do Unitrac e do X e monta o que o painel mostra.
 
 export const PADRAO = {
@@ -209,7 +209,7 @@ export function montarParadasProprias(rastros, agora, dispensados) {
     if (porVeic[veic] && porVeic[veic][0] === "PRIMÁRIO") continue;
     porVeic[veic] = [rast, v];
   }
-  const ehBase = (lat, lon, areas) => /BASE NOGMIX/i.test(areas || "") || (base && distM(base.lat, base.lon, lat, lon) < 400);
+  const ehBase = (lat, lon, areas) => /BASE NOGMIX/i.test(areas || "") || (base && distM(base.lat, base.lon, lat, lon) < 400) || (isFinite(lat) && distM(BASE_LP[0], BASE_LP[1], lat, lon) < 400);
   const ehOficina = (areas) => /OFICINA|TRANSRIO/i.test(semAcento(areas || ""));
   for (const [veic, [rast, v]] of Object.entries(porVeic)) {
     const lista = [...(v.paradas || [])];
@@ -264,7 +264,7 @@ export function analisarMapa(mapa, rastros, agora, dispensados, opcoes = {}) {
   const ofic = polis.filter((p) => /OFICINA/.test(semAcento(p.grupo)));
   const apoio = polis.filter((p) => /POSTO|LAVA/.test(semAcento(p.grupo)));
   const basePt = base[0] ? base[0].pontos.reduce((s, [y, x]) => [s[0] + y / base[0].pontos.length, s[1] + x / base[0].pontos.length], [0, 0]) : [-22.8131, -43.3276];
-  const naBase = (lat, lon) => base.some((p) => pertoPoli(lat, lon, p, 250)) || distM(lat, lon, basePt[0], basePt[1]) < 400;
+  const naBase = (lat, lon) => base.some((p) => pertoPoli(lat, lon, p, 250)) || distM(lat, lon, basePt[0], basePt[1]) < 400 || distM(lat, lon, BASE_LP[0], BASE_LP[1]) < 400;
   const cliPorVeic = {};
   for (const c of mapa.clientes || []) (cliPorVeic[c.veicId] = cliPorVeic[c.veicId] || []).push(c);
   const hoje = agora.toDateString();

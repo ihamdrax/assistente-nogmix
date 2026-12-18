@@ -27,7 +27,7 @@ export function contextoMapa(mapa, agora) {
   const base = polis.filter((p) => /GARAGEM/.test(semAc(p.grupo)));
   const apoio = polis.filter((p) => /POSTO|LAVA|OFICINA/.test(semAc(p.grupo)));
   const basePt = base[0] ? base[0].pontos.reduce((s, [y, x]) => [s[0] + y / base[0].pontos.length, s[1] + x / base[0].pontos.length], [0, 0]) : [-22.8131, -43.3276];
-  return { agora, basePt, naBase: (lat, lon) => base.some((p) => perto(lat, lon, p, 250)) || distM(lat, lon, basePt[0], basePt[1]) < 600,
+  return { agora, basePt, naBase: (lat, lon) => base.some((p) => perto(lat, lon, p, 250)) || distM(lat, lon, basePt[0], basePt[1]) < 600 || distM(lat, lon, -22.711724, -43.728966) < 400, // + base LP Alimentos
     apoio: (lat, lon) => apoio.some((p) => perto(lat, lon, p, 150)) };
 }
 const dentroCom = (lat, lon, com) => dentro(lat, lon, com.pts) || com.pts.some(([y, x]) => distM(lat, lon, y, x) < 200);

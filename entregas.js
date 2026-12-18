@@ -10,6 +10,8 @@ export function dist(a1, o1, a2, o2) {
   return Math.sqrt(x * x + y * y) * R;
 }
 
+// Yago 18/12: base da LP Alimentos (onde os carros da LP terminam a rota; carregam na base NOGMIX)
+export const BASE_LP = [-22.711724, -43.728966];
 export const LIM = { paradoRaio: 80, paradoMin: 3, provavelMin: 4, provavelDist: 400, baseDist: 400, longeBase: 1500, pertoDist: 200 };
 
 // "17/12/2026 05:28:10" -> Date (hora local do PC)
@@ -156,14 +158,16 @@ export function montarEntregas(mapa0, posicoes, extras = {}, agora = new Date())
     const viagens = [];
     {
       let ultBase = null, fora = null;
-      const longeTb = (q) => q && dist(q[1], q[2], basePt[0], basePt[1]) > LIM.longeBase;
+      const ehLP = /LP ALIMENTOS/i.test((mapa.veiculos || []).find((x) => x.id === veicId)?.empresa || "");
+      const dBase = (lat, lon) => Math.min(dist(lat, lon, basePt[0], basePt[1]), ehLP ? dist(lat, lon, BASE_LP[0], BASE_LP[1]) : Infinity);
+      const longeTb = (q) => q && dBase(q[1], q[2]) > LIM.longeBase;
       for (let i = 0; i < pts.length; i++) {
-        const p = pts[i], d = dist(p[1], p[2], basePt[0], basePt[1]), t = dia0 + p[0] * 1000;
+        const p = pts[i], d = dBase(p[1], p[2]), t = dia0 + p[0] * 1000;
         if (!fora) {
           if (d < LIM.baseDist) ultBase = t; // só conta saída depois de o carro ter estado na base (carro que dormiu fora chega antes)
           else if (ultBase && d > LIM.longeBase && longeTb(pts[i + 1]) && longeTb(pts[i + 2])) { fora = { saida: ultBase, tLonge: t, volta: null }; viagens.push(fora); }
         } else {
-          const s = segs.find((x) => x.ini > fora.tLonge && x.ini <= t && dist(x.lat, x.lon, basePt[0], basePt[1]) < LIM.baseDist);
+          const s = segs.find((x) => x.ini > fora.tLonge && x.ini <= t && dBase(x.lat, x.lon) < LIM.baseDist);
           if (s) { fora.volta = s.ini; fora = null; ultBase = s.fim; while (i + 1 < pts.length && dia0 + pts[i + 1][0] * 1000 <= s.fim) i++; }
         }
       }
