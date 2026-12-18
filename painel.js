@@ -1,7 +1,7 @@
 import { PADRAO, montarEstado } from "./analise.js";
 import { CERCAS } from "./cercas.js";
 import { aprender } from "./aprender.js";
-import { interpretarObs, chaveTroca, fmtPlaca } from "./entregas.js";
+import { chaveTroca, chaveCli, fmtPlaca } from "./entregas.js";
 import { localDe } from "./geo.js";
 
 const ABAS = [["resumo", "Resumo"], ["perigo", "Áreas de perigo"], ["alertas", "Alertas do dia"], ["veiculos", "Veículos / Offline"], ["paradas", "Paradas"], ["desvios", "Desvios de rota"], ["entregas", "Entregas"], ["noticias", "Notícias"], ["config", "Configurações"]];
@@ -198,7 +198,7 @@ async function gravarCompartilhado(pedir) {
     let p = await pasta.queryPermission({ mode: "readwrite" });
     if (p !== "granted" && pedir) p = await pasta.requestPermission({ mode: "readwrite" });
     if (p !== "granted") { gravacao = { ok: false, erro: "permissão" }; renderModo(); return; }
-    const d = await chrome.storage.local.get(["dispensados", "motivos", "aprendidos", "config", "trocasPlaca", "obsEntregas", "cliAprendidos"]);
+    const d = await chrome.storage.local.get(["dispensados", "motivos", "aprendidos", "config", "trocasPlaca", "statusCli", "cliAprendidos"]);
     const conteudo = JSON.stringify({ em: new Date().toISOString(), ...d });
     if (conteudo.slice(conteudo.indexOf(",")) === gravarCompartilhado.ultimo) { gravacao = { ok: true, erro: "" }; return; }
     const arq = await pasta.getFileHandle("compartilhado.json", { create: true });
@@ -230,10 +230,10 @@ function renderModo() {
     : S.mestre && gravacao.ok === false ? `<div class="aviso" style="margin:8px 16px">⚠️ Computador principal: ${gravacao.erro === "permissão" ? "o Chrome precisa da sua permissão para gravar na pasta compartilhada." : "não consegui gravar na pasta compartilhada (" + esc(gravacao.erro) + ")."} <button class="mini" data-acao="permitirGravar">Permitir gravação</button></div>` : "";
   if ($("c_comp") && S.mestre && !$("c_comp").textContent) $("c_comp").textContent = gravacao.ok ? `Este é o computador principal. Última gravação ${gravacao.em || "ok"}.` : "Este é o computador principal.";
 }
-chrome.storage.onChanged.addListener((mud) => { if (S.mestre && ["dispensados", "motivos", "aprendidos", "config", "trocasPlaca", "obsEntregas", "cliAprendidos"].some((k) => k in mud)) setTimeout(() => gravarCompartilhado(false), 500); });
+chrome.storage.onChanged.addListener((mud) => { if (S.mestre && ["dispensados", "motivos", "aprendidos", "config", "trocasPlaca", "statusCli", "cliAprendidos"].some((k) => k in mud)) setTimeout(() => gravarCompartilhado(false), 500); });
 setTimeout(() => gravarCompartilhado(false), 1500);
 
-const CHAVES_BKP = ["dispensados", "motivos", "aprendidos", "config", "velocidades", "trocasPlaca", "obsEntregas", "cliAprendidos"];
+const CHAVES_BKP = ["dispensados", "motivos", "aprendidos", "config", "velocidades", "trocasPlaca", "statusCli", "cliAprendidos"];
 async function importarArquivo(ev) {
   const f = ev.target.files?.[0]; ev.target.value = "";
   if (!f) return;
@@ -256,7 +256,7 @@ async function importarArquivo(ev) {
       config: a.config || n.config,
       velocidades: vel,
       trocasPlaca: { ...(n.trocasPlaca || {}), ...(a.trocasPlaca || {}) },
-      obsEntregas: { ...(n.obsEntregas || {}), ...(a.obsEntregas || {}) },
+      statusCli: { ...(n.statusCli || {}), ...(a.statusCli || {}) },
       cliAprendidos: { ...(n.cliAprendidos || {}), ...(a.cliAprendidos || {}) },
     });
     if (!a.config && n.config) await chrome.runtime.sendMessage({ tipo: "reagendar" });
@@ -271,9 +271,9 @@ document.addEventListener("click", async (ev) => {
   if (b.dataset.aba) { aba = localStorage.aba = b.dataset.aba; vistasAoAbrir = null; chaveNoticias = ""; if (E) renderNoticias({ ...PADRAO, ...(S.config || {}) }); marcarVistas(); nav(); return; }
   const acao = b.dataset.acao;
   if (acao === "abrirCarro") { const k = b.dataset.id; entAbertos.has(k) ? entAbertos.delete(k) : entAbertos.add(k); return renderEntregas(); }
-  if (["trocarPlaca", "salvarObs", "esquecerCli"].includes(acao)) { if (!LEITURA) await acaoEntregas(acao, b); return; }
+  if (["trocarPlaca", "renomearPlaca", "cliConfirmar", "cliDesfazer", "cliPendente", "cli2saida", "cliProblema", "cliVoltar"].includes(acao)) { if (!LEITURA) await acaoEntregas(acao, b); return; }
   if (acao === "abrirTodos") { const cs = S.entregas?.carros || []; if (entAbertos.size) entAbertos.clear(); else cs.forEach((c) => entAbertos.add(c.veicId)); return renderEntregas(); }
-  if (LEITURA && ["dispensar", "restaurar", "esquecer", "salvarConfig", "importarDados", "trocarPlaca", "salvarObs", "esquecerCli"].includes(acao)) return;
+  if (LEITURA && ["dispensar", "restaurar", "esquecer", "salvarConfig", "importarDados"].includes(acao)) return;
   if (acao === "virarPrincipal") return virarPrincipal();
   if (acao === "atualizarOnline") return online.versao && !maior(online.versao, chrome.runtime.getManifest().version) && (await idb(false, null, "extPasta").catch(() => null)) ? (online.msg = "Já está na versão mais nova.", renderOnline()) : atualizarOnline(false);
   if (acao === "escolherPastaExt") return atualizarOnline(true);
@@ -496,13 +496,9 @@ function abrirVisualizador(tipo, src, post) {
   if (vid) vid.onerror = () => { fecharVisualizador(); window.open(post, "_blank"); };
 }
 function fecharVisualizador() { const v = $("visualizador"); v.classList.remove("on"); v.innerHTML = ""; }
-document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") { fecharVisualizador(); $("velPop")?.classList.remove("on"); }
-  // Enter no motivo = Remover (a linha some; volta em branco no próximo degrau de 30 min)
-  if (e.key === "Enter" && e.target.classList?.contains("motivo")) {
-    e.preventDefault();
-    document.querySelector(`[data-acao="dispensar"][data-id="${CSS.escape(e.target.dataset.motivo)}"]`)?.click();
-  }
+document.addEventListener("keydown", (ev) => {
+  if (ev.key !== "Enter" || !ev.target.classList?.contains("entIn")) return;
+  ev.target.nextElementSibling?.click();
 });
 
 // ---------------- Histórico de velocidade (acima de 100 km/h) ----------------
@@ -591,7 +587,7 @@ document.addEventListener("change", (ev) => {
 const entAbertos = new Set();
 const hhmm = (t) => (t ? new Date(t).toTimeString().slice(0, 5) : "—");
 const durTxt = (m) => (m == null ? "" : m >= 60 ? `${Math.floor(m / 60)}h${String(m % 60).padStart(2, "0")}m` : `${m}m`);
-const ST = { feita: ["grn", "entregue"], provavel: ["blu", "provável"], passou: ["yel", "só passou"], pendente: ["", "pendente"], espera: ["yel", "pendente (2ª saída?)"], naofeita: ["red", "não feita"] };
+const ST = { feito: ["grn", "feito"], confirmado: ["grn", "feito (confirmado)"], naofeito: ["red", "não feito"], pendente: ["yel", "pendente"] };
 function renderEntregas() {
   const el = $("entregas"); if (!el) return;
   if (document.activeElement?.classList.contains("entIn")) return; // não apaga o que está sendo digitado
@@ -601,31 +597,39 @@ function renderEntregas() {
     const ab = entAbertos.has(c.veicId);
     const nV = (c.viagens || []).length, esp = c.itens.some((x) => x.st === "espera");
     const sit = c.retorno ? (esp ? `<span class="tag yel">na base desde ${hhmm(c.retorno)} · falta cliente (2ª saída?)</span>` : `<span class="tag">terminou ${hhmm(c.retorno)}</span>`)
-      : c.saida ? `<span class="tag blu">${nV > 1 ? nV + "ª saída" : "em rota"}</span>` : '<span class="tag yel">não saiu</span>';
+      : c.saida ? `<span class="tag blu">${nV > 1 ? nV + "ª saída" : "em rota"}</span>` : c.semRastreador ? "" : '<span class="tag yel">não saiu</span>';
     const cls = c.retorno && c.faltam ? "yel" : "";
     let h = `<tr class="${cls}" data-acao="abrirCarro" data-id="${esc(c.veicId)}" style="cursor:pointer"><td>${ab ? "▾" : "▸"} <b>${esc(c.placa)}</b></td>
-      <td><b>${c.feitas}</b> de ${c.total}${c.provaveis ? ` <span class="tag blu">+${c.provaveis} prováveis</span>` : ""}</td>
+      <td><b>${c.feitas}</b> de ${c.total}${c.provaveis ? ` <span class="mut">(${c.provaveis} confirmado${c.provaveis > 1 ? "s" : ""})</span>` : ""}</td>
       <td>${c.faltam ? `<b style="color:var(--yel)">${c.faltam}</b>` : "0"}</td>
       <td>${(c.viagens || []).length > 1 ? c.viagens.map((v, i) => `${i + 1}ª ${hhmm(v[0])}${v[1] ? "–" + hhmm(v[1]) : ""}`).join("<br>") : hhmm(c.saida)}</td><td>${hhmm(c.primeira)}</td><td>${hhmm(c.ultima)}</td><td>${c.mediaMin != null ? durTxt(c.mediaMin) : "—"}</td><td>${sit}${c.semRastreador ? ' <span class="tag yel">sem rastreador</span>' : c.semHistorico ? ' <span class="tag yel">sem histórico</span>' : ""}${c.primSemSinal ? ' <span class="tag yel" title="Posições do SEC/Guardian">primário sem sinal · usando secundário</span>' : c.viaSec ? ' <span class="tag" title="Buracos do primário completados com o secundário">+ secundário</span>' : ""}</td></tr>`;
     if (ab) {
+      const bt = (acao, x, txt) => `<button class="mini" data-acao="${acao}" data-c15="${esc(x.c15)}">${txt}</button>`;
       const linhaCli = (x) => {
         const [cor, txt] = ST[x.st] || ["", x.st];
         const hora = x.chegada ? `${hhmm(x.chegada)}${x.noLocal ? " → agora" : x.saida ? " às " + hhmm(x.saida) : ""}${x.min != null ? ` (${durTxt(x.min)})` : ""}` : "—";
-        const auto = x.stAuto === "provavel" ? `carro parou a ${x.dist} m${x.dist > 150 ? " (entrega a pé?)" : ""}`
-          : x.stAuto === "feita" && x.real ? `Unitrac: ${hhmm(x.real)}${x.dist > 150 ? ` · parado a ${x.dist} m` : ""}`
+        const dica = x.stAuto === "feita" && x.real ? `Unitrac registrou ${hhmm(x.real)}`
+          : x.stAuto === "provavel" ? `carro parou a ${x.dist} m${x.dist > 150 ? " (entrega a pé?)" : ""}`
           : x.stAuto === "passou" ? (x.dist != null ? `passou a ${x.dist} m, sem parar` : "Unitrac marcou passagem") : "";
-        const info = [auto, x.obsNome && x.obs ? `obs → ${x.obsNome}` : ""].filter(Boolean).join(" · ");
-        const apr = x.aprendido ? ` <span class="tag blu" title="Aprendido com uma obs anterior">🧠 ${esc(x.aprendido)}</span>${LEITURA ? "" : ` <button class="mini" data-acao="esquecerCli" data-codigo="${esc(x.codigo)}">esquecer</button>`}` : "";
-        const campo = LEITURA ? (x.obs ? `<span class="mut">obs: ${esc(x.obs)}</span>` : "")
-          : `<input class="entIn obsEnt" data-c15="${esc(x.c15)}" value="${esc(x.obs)}" placeholder="obs:" style="width:200px"> <button class="mini" data-acao="salvarObs" data-c15="${esc(x.c15)}">ok</button>`;
-        return `<tr class="${x.st === "pendente" ? "dim" : ""}"><td style="width:150px">${hora}</td><td>${esc(x.nome)}${x.doc ? ` <span class="mut">NF ${esc(x.doc)}</span>` : ""}</td>
-          <td><span class="tag ${cor}">${txt}${x.porObs ? " (obs)" : ""}</span>${apr}</td><td class="mut">${esc(info)}</td><td>${campo}</td></tr>`;
+        const troca = x.trocaMotivo === "2saida" ? `<span class="tag yel">2ª saída · era ${esc(x.trocadaDe)}</span>`
+          : x.trocaMotivo === "problema" ? `<span class="tag red">problema · era ${esc(x.trocadaDe)}</span>` : "";
+        const botoes = LEITURA ? "" : [
+          x.st === "naofeito" || x.st === "pendente" ? bt("cliConfirmar", x, "Confirmar") : "",
+          x.st === "confirmado" || x.st === "pendente" ? bt("cliDesfazer", x, "Desfazer") : "",
+          x.st === "naofeito" || x.st === "confirmado" ? bt("cliPendente", x, "Pendente") : "",
+          bt("cli2saida", x, "2ª saída"), bt("cliProblema", x, "Problema"),
+          x.trocaMotivo === "2saida" || x.trocaMotivo === "problema" ? bt("cliVoltar", x, "voltar p/ " + esc(x.trocadaDe)) : "",
+        ].filter(Boolean).join(" ");
+        return `<tr><td style="width:150px">${hora}</td><td>${esc(x.nome)}${x.doc ? ` <span class="mut">NF ${esc(x.doc)}</span>` : ""}</td>
+          <td><span class="tag ${cor}">${txt}</span>${troca}</td><td class="mut">${esc(dica)}</td><td style="white-space:nowrap">${botoes}</td></tr>`;
       };
+      const temMovidos = c.itens.some((x) => x.trocaMotivo === "2saida" || x.trocaMotivo === "problema");
+      const renomear = !LEITURA && temMovidos ? `<div style="margin:6px 0">Placa desta lista: <input class="entIn" id="rn_${esc(c.veicId)}" list="placasEnt" value="${esc(c.placa)}" style="width:100px"> <button class="mini" data-acao="renomearPlaca" data-placa="${esc(c.placa)}" data-id="${esc(c.veicId)}">trocar</button> <span class="mut">(muda todos os clientes de 2ª saída / problema que estão nesta placa)</span></div>` : "";
       const grupos = c.rotas.length ? c.rotas : [{ rota: "", n: c.itens.length }];
-      h += `<tr><td colspan="8" style="padding:4px 4px 10px 28px">${grupos.map((g) => {
+      h += `<tr><td colspan="8" style="padding:4px 4px 10px 28px">${renomear}${grupos.map((g) => {
         const its = c.itens.filter((x) => (x.rota || "") === g.rota);
-        const cab = g.rota ? `<div style="margin:6px 0 4px"><b>Rota ${esc(g.rota)}</b> <span class="mut">(${g.n} clientes${g.trocadaDe ? `, lançada em ${esc(g.trocadaDe)}` : ""})</span>
-          ${LEITURA ? "" : ` · placa que fez: <input class="entIn" id="tp_${esc(g.rota)}" list="placasEnt" value="${esc(c.placa)}" style="width:100px"> <button class="mini" data-acao="trocarPlaca" data-rota="${esc(g.rota)}">trocar</button>`}</div>` : "";
+        const cab = g.rota ? `<div style="margin:6px 0 4px"><b>Rota ${esc(g.rota)}</b> <span class="mut">(${its.length} clientes${g.trocadaDe && !its.some((x) => x.trocaMotivo === "2saida" || x.trocaMotivo === "problema") ? `, lançada em ${esc(g.trocadaDe)}` : ""})</span>
+          ${LEITURA || its.every((x) => x.trocaMotivo === "2saida" || x.trocaMotivo === "problema") ? "" : ` · placa que fez a rota: <input class="entIn" id="tp_${esc(g.rota)}" list="placasEnt" value="${esc(c.placa)}" style="width:100px"> <button class="mini" data-acao="trocarPlaca" data-rota="${esc(g.rota)}">trocar</button>`}</div>` : "";
         return cab + `<table>${its.map(linhaCli).join("")}</table>`;
       }).join("")}</td></tr>`;
     }
@@ -634,11 +638,10 @@ function renderEntregas() {
   el.innerHTML = `<div class="filtros">${botaoAtualizar()} <button class="mini" data-acao="abrirTodos">${entAbertos.size ? "Fechar todos" : "Abrir todos"}</button>
     <span class="mut">Clique na placa para ver cliente por cliente.</span></div>
     <div class="cards">
-      <div class="card grn"><b>${e.feitas}</b><span>entregas registradas no Unitrac (de ${e.total})</span></div>
-      <div class="card"><b>${e.provaveis}</b><span>prováveis (carro parou perto, sem registro)</span></div>
-      <div class="card ${e.faltam ? "yel" : ""}"><b>${e.faltam}</b><span>ainda sem parada no cliente</span></div>
+      <div class="card grn"><b>${e.feitas}</b><span>clientes feitos (de ${e.total})${e.provaveis ? ` · ${e.provaveis} confirmados por você` : ""}</span></div>
+      <div class="card ${e.faltam ? "red" : ""}"><b>${e.faltam}</b><span>não feitos / pendentes</span></div>
     </div>
-    <p class="mut">Horários pelo Histórico de Posições (posição a cada ~2 min). <b>Entregue</b> = o Unitrac registrou (o carro parou no raio do cliente). <b>Provável</b> = parou 4+ min a até 400 m (entrega a pé/carrinho ou ponto do cliente fora do lugar). <b>Só passou</b> = Unitrac marcou passagem, sem parada. Tempo médio = média do tempo parado nos clientes.</p>
+    <p class="mut"><b>Feito</b> = o Unitrac registrou (o carro parou no raio do cliente) ou você clicou em <b>Confirmar</b>. O resto fica <b>não feito</b>. A dica ao lado (ex.: "carro parou a 300 m") ajuda a decidir. <b>2ª saída</b> e <b>Problema</b> passam o cliente para outra placa (pode ser fictícia, ex.: AAA-1111, e depois você troca pela certa).</p>
     <datalist id="placasEnt">${[...new Set((S.brutos?.mapa?.veiculos || []).filter((v) => !/SECUND/i.test(v.grupo || "")).map((v) => v.placa))].sort().map((p) => `<option value="${esc(p)}">`).join("")}</datalist>
     <table><tr><th>Placa</th><th>Entregas</th><th>Faltam</th><th>Saiu da base</th><th>1ª entrega</th><th>Última</th><th>Tempo médio</th><th>Situação</th></tr>
     ${e.carros.map(linhaCarro).join("")}</table>`;
@@ -654,22 +657,31 @@ async function acaoEntregas(acao, b) {
     for (const k of Object.keys(trocasPlaca)) if (+k.split("|")[0] < dia0 - 30 * 864e5) delete trocasPlaca[k];
     document.activeElement?.blur();
     await chrome.storage.local.set({ trocasPlaca });
-  } else if (acao === "salvarObs") {
-    const c15 = b.dataset.c15, inp = document.querySelector(`.obsEnt[data-c15="${CSS.escape(c15)}"]`), texto = (inp?.value || "").trim();
-    const item = (S.entregas?.carros || []).flatMap((c) => c.itens.map((x) => ({ ...x, placa: c.placa }))).find((x) => x.c15 === c15);
-    const { obsEntregas = {}, cliAprendidos = {} } = await chrome.storage.local.get(["obsEntregas", "cliAprendidos"]);
-    const k = `${dia0}|${c15}`;
-    if (texto) obsEntregas[k] = { texto, em: Date.now(), placa: item?.placa || "", nome: item?.nome || "" }; else delete obsEntregas[k];
-    for (const kk of Object.keys(obsEntregas)) if (+kk.split("|")[0] < dia0 - 30 * 864e5) delete obsEntregas[kk];
-    // aprende para as próximas vezes: escolta / a pé / outro local ficam ligados ao CLIENTE (código), com o lugar onde o carro parou
-    const inter = interpretarObs(texto);
-    if (inter?.aprende && item?.codigo) cliAprendidos[item.codigo] = { tipo: inter.aprende, lat: item.segLat, lon: item.segLon, texto, nome: item.nome, quando: new Date().toLocaleDateString("pt-BR") };
+  } else if (acao === "renomearPlaca") {
+    const de = fmtPlaca(b.dataset.placa), para = fmtPlaca($("rn_" + b.dataset.id)?.value || "");
+    if (!para || para === de) return;
+    const { trocasPlaca = {} } = await chrome.storage.local.get("trocasPlaca");
+    for (const [k, v] of Object.entries(trocasPlaca)) if (+k.split("|")[0] === dia0 && v && typeof v === "object" && fmtPlaca(v.placa) === de) v.placa = para;
     document.activeElement?.blur();
-    await chrome.storage.local.set({ obsEntregas, cliAprendidos });
-  } else if (acao === "esquecerCli") {
-    const { cliAprendidos = {} } = await chrome.storage.local.get("cliAprendidos");
-    delete cliAprendidos[b.dataset.codigo];
-    await chrome.storage.local.set({ cliAprendidos });
+    await chrome.storage.local.set({ trocasPlaca });
+  } else if (["cliConfirmar", "cliDesfazer", "cliPendente"].includes(acao)) {
+    const { statusCli = {} } = await chrome.storage.local.get("statusCli");
+    const k = `${dia0}|${b.dataset.c15}`;
+    if (acao === "cliDesfazer") delete statusCli[k]; else statusCli[k] = acao === "cliConfirmar" ? "confirmado" : "pendente";
+    for (const kk of Object.keys(statusCli)) if (+kk.split("|")[0] < dia0 - 30 * 864e5) delete statusCli[kk];
+    await chrome.storage.local.set({ statusCli });
+  } else if (["cli2saida", "cliProblema", "cliVoltar"].includes(acao)) {
+    const { trocasPlaca = {} } = await chrome.storage.local.get("trocasPlaca");
+    const k = chaveCli(dia0, b.dataset.c15);
+    if (acao === "cliVoltar") delete trocasPlaca[k];
+    else {
+      const item = (S.entregas?.carros || []).flatMap((c) => c.itens).find((x) => x.c15 === b.dataset.c15);
+      const placa = fmtPlaca(prompt(`${acao === "cli2saida" ? "2ª saída" : "Problema / socorro"}: qual placa vai fazer ${item?.nome || "este cliente"}?\n(pode ser fictícia, ex.: AAA-1111)`, "") || "");
+      if (!placa) return;
+      trocasPlaca[k] = { placa, motivo: acao === "cli2saida" ? "2saida" : "problema" };
+    }
+    for (const kk of Object.keys(trocasPlaca)) if (+kk.split("|")[0] < dia0 - 30 * 864e5) delete trocasPlaca[kk];
+    await chrome.storage.local.set({ trocasPlaca });
   }
 }
 document.addEventListener("keydown", (ev) => {

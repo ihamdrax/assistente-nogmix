@@ -44,16 +44,19 @@ export function campoInfo(html, rotulo) {
 const soPlaca = (p) => String(p || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 export const fmtPlaca = (p) => { const x = soPlaca(p); return x.length === 7 ? x.slice(0, 3) + "-" + x.slice(3) : x; };
 export const chaveTroca = (dia0, rota) => `${dia0}|${rota}`;
-// trocas = { "<dia0>|<rota>": "PLACA" }. Devolve uma cópia do mapa com os clientes dessas rotas no carro certo.
+// trocas = { "<dia0>|<rota>": "PLACA", "<dia0>|c:<c15>": { placa, motivo: "2saida"|"problema" } }.
+// A troca por cliente (2ª saída / problema-socorro) vale mais que a troca da rota inteira.
+export const chaveCli = (dia0, c15) => `${dia0}|c:${c15}`;
 export function aplicarTrocas(mapa, trocas, dia0) {
   if (!mapa?.clientes || !trocas || !Object.keys(trocas).length) return mapa;
   let mudou = false;
   const clientes = mapa.clientes.map((c) => {
-    const nova = c.rota && trocas[chaveTroca(dia0, c.rota)];
+    const tc = trocas[chaveCli(dia0, c.c15)];
+    const nova = tc?.placa || (c.rota && trocas[chaveTroca(dia0, c.rota)]);
     if (!nova || soPlaca(nova) === soPlaca(c.veiculo)) return c;
     const v = (mapa.veiculos || []).find((x) => !/SECUND/i.test(x.grupo || "") && [x.placa, x.ident].some((p) => soPlaca(p) === soPlaca(nova)));
     mudou = true;
-    return { ...c, veicId: v ? v.id : "sem:" + soPlaca(nova), veiculo: v ? v.placa : fmtPlaca(nova), trocadaDe: c.veiculo, veicIdOrig: c.veicId };
+    return { ...c, veicId: v ? v.id : "sem:" + soPlaca(nova), veiculo: v ? v.placa : fmtPlaca(nova), trocadaDe: c.veiculo, veicIdOrig: c.veicId, trocaMotivo: tc?.motivo || "rota" };
   });
   return mudou ? { ...mapa, clientes } : mapa;
 }
@@ -131,7 +134,7 @@ const hm = (t) => (t ? new Date(t).toTimeString().slice(0, 5) : "");
 export function montarEntregas(mapa0, posicoes, extras = {}, agora = new Date()) {
   const dia0 = +new Date(agora.toDateString());
   const mapa = aplicarTrocas(mapa0, extras.trocas, dia0);
-  const obsDia = extras.obs || {}, cliApr = extras.cliAprendidos || {};
+  const statusDia = extras.status || {}, cliApr = extras.cliAprendidos || {};
   const res = { carros: [], total: 0, feitas: 0, provaveis: 0, faltam: 0, em: agora.getTime() };
   if (!mapa?.clientes?.length) return res;
   const polis = mapa.poligonos || [];
@@ -168,7 +171,7 @@ export function montarEntregas(mapa0, posicoes, extras = {}, agora = new Date())
     const fimDia = agora.getHours() >= 18;
     const itens = clis.map((c) => {
       const real = dataGps(c.realTxt);
-      const ob = obsDia[`${dia0}|${c.c15}`], inter = ob ? interpretarObs(ob.texto) : null;
+      const manual = statusDia[`${dia0}|${c.c15}`]; // "confirmado" | "pendente" (botões da aba Entregas)
       const apr = cliApr[c.codigo];
       // distância do carro parado até o cliente (ou até o lugar onde você ensinou que a entrega é feita)
       const dCli = (s) => Math.min(dist(c.lat, c.lon, s.lat, s.lon), apr?.lat != null ? dist(apr.lat, apr.lon, s.lat, s.lon) : Infinity);
@@ -190,19 +193,19 @@ export function montarEntregas(mapa0, posicoes, extras = {}, agora = new Date())
           if (best && best.dd < 500) { cheg = best.t; d = Math.round(best.dd); }
         } else st = retorno && fimDia ? "naofeita" : retorno ? "espera" : "pendente";
       }
+      // Yago 18/12: só é FEITO o que é 100% certo (Unitrac registrou) ou o que você confirmou. O resto é NÃO FEITO.
       const stAuto = st;
-      if (inter?.st === "feita" && st !== "feita") st = "feita";
-      if (inter?.st === "naofeita") st = "naofeita";
-      return { nome: c.nome, codigo: c.codigo, c15: c.c15, rota: c.rota || "", doc: c.doc || "", situacao: c.situacao, st, stAuto, porObs: st !== stAuto,
-        obs: ob?.texto || "", obsNome: inter?.nome || "", aprendido: apr ? APRENDE[apr.tipo]?.nome || apr.tipo : "",
-        lat: c.lat, lon: c.lon, segLat: seg?.lat ?? null, segLon: seg?.lon ?? null, trocadaDe: c.trocadaDe || "",
+      st = manual === "confirmado" ? "confirmado" : manual === "pendente" ? "pendente" : stAuto === "feita" ? "feito" : "naofeito";
+      return { nome: c.nome, codigo: c.codigo, c15: c.c15, rota: c.rota || "", doc: c.doc || "", situacao: c.situacao, st, stAuto,
+        aprendido: apr ? APRENDE[apr.tipo]?.nome || apr.tipo : "",
+        lat: c.lat, lon: c.lon, segLat: seg?.lat ?? null, segLon: seg?.lon ?? null, trocadaDe: c.trocadaDe || "", trocaMotivo: c.trocaMotivo || "",
         chegada: cheg, saida: seg && !seg.ultimo ? seg.fim : null,
         noLocal: !!(seg && seg.ultimo), min: seg ? Math.round(((seg.ultimo ? agora.getTime() : seg.fim) - cheg) / 60000) : null, dist: d, real: real ? +real : null };
     });
     itens.sort((a, b) => (a.chegada ?? 9e15) - (b.chegada ?? 9e15) || a.nome.localeCompare(b.nome));
     const n = (k) => itens.filter((x) => x.st === k).length;
-    const feitas = n("feita"), prov = n("provavel"), faltam = n("pendente") + n("naofeita") + n("passou") + n("espera");
-    const comHora = itens.filter((x) => x.chegada && (x.st === "feita" || x.st === "provavel"));
+    const feitas = n("feito") + n("confirmado"), prov = n("confirmado"), faltam = itens.length - feitas;
+    const comHora = itens.filter((x) => x.chegada && (x.st === "feito" || x.st === "confirmado"));
     const v = (mapa.veiculos || []).find((x) => x.id === veicId);
     const durs = comHora.filter((x) => x.min != null && !x.noLocal).map((x) => x.min);
     const rotas = {};

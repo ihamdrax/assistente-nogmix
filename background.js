@@ -73,7 +73,7 @@ async function lerCompartilhado() {
     const j = await r.json();
     if (!j?.em || j.em === compartilhadoEm) return;
     const { config: atual } = await chrome.storage.local.get("config");
-    await chrome.storage.local.set({ somenteLeitura: true, compartilhadoEm: j.em, dispensados: j.dispensados || [], motivos: j.motivos || {}, aprendidos: j.aprendidos || [], config: j.config || atual, trocasPlaca: j.trocasPlaca || {}, obsEntregas: j.obsEntregas || {}, cliAprendidos: j.cliAprendidos || {} });
+    await chrome.storage.local.set({ somenteLeitura: true, compartilhadoEm: j.em, dispensados: j.dispensados || [], motivos: j.motivos || {}, aprendidos: j.aprendidos || [], config: j.config || atual, trocasPlaca: j.trocasPlaca || {}, statusCli: j.statusCli || {}, cliAprendidos: j.cliAprendidos || {} });
     if (JSON.stringify(j.config || atual) !== JSON.stringify(atual)) await agendar();
   } catch {}
 }
@@ -519,12 +519,12 @@ async function infoClientes(mapa) {
 
 // recalcula a aba Entregas (também quando você troca uma placa ou escreve uma obs)
 async function recalcularEntregas() {
-  const { brutos, posicoes, trocasPlaca, obsEntregas, cliAprendidos } = await chrome.storage.local.get(["brutos", "posicoes", "trocasPlaca", "obsEntregas", "cliAprendidos"]);
+  const { brutos, posicoes, trocasPlaca, statusCli, cliAprendidos } = await chrome.storage.local.get(["brutos", "posicoes", "trocasPlaca", "statusCli", "cliAprendidos"]);
   if (!brutos?.mapa) return;
-  const entregas = montarEntregas(brutos.mapa, posicoes, { trocas: trocasPlaca, obs: obsEntregas, cliAprendidos }, new Date());
+  const entregas = montarEntregas(brutos.mapa, posicoes, { trocas: trocasPlaca, status: statusCli, cliAprendidos }, new Date());
   await chrome.storage.local.set({ entregas });
 }
 let recalcT = null;
 chrome.storage.onChanged.addListener((m) => {
-  if (["trocasPlaca", "obsEntregas", "cliAprendidos"].some((k) => k in m)) { clearTimeout(recalcT); recalcT = setTimeout(() => recalcularEntregas().catch(() => {}), 300); }
+  if (["trocasPlaca", "statusCli", "cliAprendidos"].some((k) => k in m)) { clearTimeout(recalcT); recalcT = setTimeout(() => recalcularEntregas().catch(() => {}), 300); }
 });
