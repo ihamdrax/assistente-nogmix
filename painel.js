@@ -826,7 +826,12 @@ function renderRastreadores() {
   const lista = auto.filter((x) => filtros.verDispR || !x.dispensado);
   const cont = (t) => auto.filter((x) => x.tipo === t && !x.dispensado).length + reg.filter((x) => x.tipo === t).length;
   const tag = (t) => { const [cor, txt] = TIPOS_RAST[t] || ["", t]; return `<span class="tag ${cor}">${txt}</span>`; };
-  const linhaAuto = (x) => `<tr class="${x.dispensado ? "dim" : ""}"><td><b>${esc(x.placa)}</b></td><td>${esc(x.rastreador)}</td><td>${tag(x.tipo)}</td><td>${esc(x.detalhe)}</td>
+  // tempo sem sinal na coluna Problema: minutos (acima de 30), horas, dias, semanas, meses, anos
+  const pl = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
+  const tempoSemSinal = (m) => m < 60 ? pl(m, "minuto", "minutos") : m < 1440 ? pl(Math.floor(m / 60), "hora", "horas") : m < 10080 ? pl(Math.floor(m / 1440), "dia", "dias")
+    : m < 43200 ? pl(Math.floor(m / 10080), "semana", "semanas") : m < 525600 ? pl(Math.floor(m / 43200), "mês", "meses") : pl(Math.floor(m / 525600), "ano", "anos");
+  const tagProb = (x) => x.tipo === "semsinal" && x.min != null ? `<span class="tag red">Sem sinal · ${tempoSemSinal(x.min)}</span>` : tag(x.tipo);
+  const linhaAuto = (x) => `<tr class="${x.dispensado ? "dim" : ""}"><td><b>${esc(x.placa)}</b></td><td>${esc(x.rastreador)}</td><td style="white-space:nowrap">${tagProb(x)}</td><td>${esc(x.detalhe)}</td>
     <td>${x.emRota ? '<span class="tag blu">em rota</span>' : x.emRota === false ? '<span class="mut">sem rota</span>' : ""}</td>
     <td style="white-space:nowrap">${x.dispensado ? `<span class="mut">${esc(motivos[x.id] || "removido")}</span> ${botaoDisp(x.id, true)}`
       : LEITURA ? "" : `<input class="motivo" data-motivo="${esc(x.id)}" placeholder="observação (opcional)"> <button class="mini" data-acao="dispensar" data-id="${esc(x.id)}">Remover</button>`}</td></tr>`;
