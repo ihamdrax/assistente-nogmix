@@ -401,7 +401,7 @@ async function idsVeiculos(c) {
 const semAcentoBg = (t) => (t || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase();
 
 // Roda DENTRO da aba do Unitrac (mesma origem do mapa): baixa clientes, STOPs, rastros e cercas do datalayer.
-async function MAPA_DADOS(veics, codUsuario, p4, p5, codigosCercas) {
+async function MAPA_DADOS(veics, codUsuario, p4, p5, codigosCercas, pontosConhecidos = []) {
   const DL = "https://datalayer.portalunitrac.com";
   const tags = (xml, tag) => [...xml.matchAll(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)</${tag}>`, "g"))].map((m) => m[1]);
   const campo = (b, t) => { const m = b.match(new RegExp(`<${t}>([\\s\\S]*?)</${t}>`)); return m ? m[1].replace(/&amp;/g, "&").trim() : ""; };
@@ -418,7 +418,7 @@ async function MAPA_DADOS(veics, codUsuario, p4, p5, codigosCercas) {
   const agoraP = new Date(), horasHoje = Math.max(1, Math.ceil((agoraP - new Date(agoraP.toDateString())) / 3600000)); // rastro só de hoje
   const xml = await (await fetch(`${DL}/servicos?p1=${veics.map((v) => v.id).join(",")}&p2=${encodeURIComponent(codUsuario)}&p3=0&p4=${encodeURIComponent(p4)}&p5=${encodeURIComponent(p5)}`)).text();
   out.clientes = tags(xml, "marker").map((m) => ({ veicId: campo(m, "c0"), veiculo: campo(m, "c1"), codigo: campo(m, "c10"), nome: campo(m, "c11"),
-    lat: +campo(m, "c12"), lon: +campo(m, "c13"), raio: +campo(m, "c14") || 100, situacao: campo(m, "c16"), c15: campo(m, "c15") })).filter((x) => x.codigo && x.lat);
+    lat: +campo(m, "c12"), lon: +campo(m, "c13"), raio: +campo(m, "c14") || 100, situacao: campo(m, "c16"), c15: campo(m, "c15"), c18: campo(m, "c18") })).filter((x) => x.codigo && x.lat);
   const comCliente = new Set(out.clientes.map((c) => c.veicId));
   const alvo = veics.filter((v) => !/SECUND/i.test(v.grupo) && (/NOGMIX/i.test(v.empresa) || comCliente.has(v.id)));
   for (let i = 0; i < alvo.length; i += 6) {
@@ -434,6 +434,21 @@ async function MAPA_DADOS(veics, codUsuario, p4, p5, codigosCercas) {
       } catch { out.erros++; }
     }));
   }
+  // endereço dos clientes (cadastro do ponto no Unitrac: rua, número, bairro, cidade, CEP). Só os que ainda não temos.
+  out.enderecos = {};
+  try {
+    const ja = new Set(pontosConhecidos), faltam = [...new Set(out.clientes.map((c) => c.c18).filter((x) => x && !ja.has(x)))];
+    for (let i = 0; i < faltam.length; i += 80) {
+      const b = await (await fetch(`/unitrac/unitrac_pontointeresse_xml/unitrac_pontointeresse_xml.php?p1=${faltam.slice(i, i + 80).join(",")}&p2=${encodeURIComponent(codUsuario)}&p3=0`, { credentials: "include" })).arrayBuffer();
+      const x = new TextDecoder("iso-8859-1").decode(b);
+      for (const m of tags(x, "marker")) {
+        const num = campo(m, "numero").replace(/^0+(?=\d)/, "").trim();
+        const cep = campo(m, "cep").replace(/\D/g, "");
+        const partes = [campo(m, "endereco"), num && num !== "0" ? num : "S/N", campo(m, "bairro"), campo(m, "municipio")].filter(Boolean);
+        out.enderecos[campo(m, "codigo")] = partes.join(", ") + (cep ? ". CEP " + cep : "");
+      }
+    }
+  } catch {}
   if (codigosCercas) {
     try {
       const px = await (await fetch(DL + "/areas", { method: "POST", body: new URLSearchParams({ a: codigosCercas }) })).text();
@@ -452,10 +467,17 @@ async function lerMapa() {
   const { poligonos } = await chrome.storage.local.get("poligonos");
   const precisaCercas = !(poligonos && Date.now() - poligonos.em < 86400000 && poligonos.lista.length);
   const tabId = await abaUnitrac();
+  let { enderecos = {} } = await chrome.storage.local.get("enderecos");
   const [res] = await chrome.scripting.executeScript({ target: { tabId }, world: "MAIN", func: MAPA_DADOS,
-    args: [veics, c.codUsuario, dataBR(hoje), dataBR(amanha), precisaCercas ? CERCAS_INFO.map((x) => x[0]).join(",") : ""] });
+    args: [veics, c.codUsuario, dataBR(hoje), dataBR(amanha), precisaCercas ? CERCAS_INFO.map((x) => x[0]).join(",") : "", Object.keys(enderecos)] });
   const r = res?.result;
   if (!r) throw new Error("sem resposta da aba do Unitrac (mapa)");
+  if (r.enderecos && Object.keys(r.enderecos).length) {
+    enderecos = { ...enderecos, ...r.enderecos };
+    const ks = Object.keys(enderecos); if (ks.length > 6000) for (const k of ks.slice(0, ks.length - 6000)) delete enderecos[k];
+    await chrome.storage.local.set({ enderecos });
+  }
+  for (const cl of r.clientes) if (enderecos[cl.c18]) cl.endereco = enderecos[cl.c18];
   let lista = poligonos?.lista || [];
   if (precisaCercas && r.poligonos.length) { lista = r.poligonos; await chrome.storage.local.set({ poligonos: { em: Date.now(), lista } }); }
   const mapa = { em: Date.now(), veiculos: veics, clientes: r.clientes, stops: r.stops, rastros: r.rastros, poligonos: lista };

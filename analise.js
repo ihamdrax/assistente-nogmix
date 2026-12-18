@@ -323,6 +323,10 @@ export function analisarMapa(mapa, rastros, agora, dispensados, opcoes = {}) {
         .map(([c]) => `Cliente ${c.codigo} - ${c.nome}`).filter((t, i, l) => l.indexOf(t) === i) : []; // mesmo cliente com várias bolinhas = 1 linha
       // shopping / Centro com muitos clientes no mesmo ponto: só 2 e "+ outros" (Yago)
       const ondeTxt = noCliente ? (juntos.length > 3 ? [juntos[0], `${juntos[1]} +${juntos.length - 2} outros`] : juntos).join("\n") : `Fora de cliente${cerca ? " · " + cerca.nome : ""}${local ? " · " + local : ""}`;
+      // Yago 18/12: endereço (rua, nº, bairro, cidade, CEP) na linha debaixo de cada cliente
+      const endDe = (txt) => { const cod = txt.match(/^Cliente (\S+)/)?.[1]; return clis.find((c) => c.codigo === cod)?.endereco || ""; };
+      const mostrar = juntos.length > 3 ? [juntos[0], `${juntos[1]} +${juntos.length - 2} outros`] : juntos;
+      const localDet = noCliente ? mostrar.map((t) => { const e = endDe(t); return e ? `${t}\n\t${e}` : t; }).join("\n") : "";
       if (ativa) res.porPlaca[placa] = { min, onde: ondeTxt.replace(/\n/g, " + ") };
       if (!clis.length) continue; // carro sem cliente (sem bolinha) não está em rota: sem paradas nem desvios
       const apr = lugarAprendido(s.lat, s.lon, aprendidos);
@@ -330,7 +334,7 @@ export function analisarMapa(mapa, rastros, agora, dispensados, opcoes = {}) {
       if (min >= 30) {
         const degrau = Math.floor(min / 30) * 30, id = `parada:${placa}:${s.data}:${degrau}`; // novo degrau = nova linha, motivo em branco
         res.paradas.push({ id, veiculo: placa, inicio: hhmm(s.ini), fim: ativa ? "" : hhmm(fim), ativa, degrau, min, degrauTxt: degrau + " min",
-          nivel: degrau >= 60 ? "perigo" : "atencao", local: ondeTxt, noCliente: !!noCliente, mapa: mapaUrl, complexa, lat: s.lat, lon: s.lon,
+          nivel: degrau >= 60 ? "perigo" : "atencao", local: ondeTxt, localDet, noCliente: !!noCliente, mapa: mapaUrl, complexa, lat: s.lat, lon: s.lon,
           aprendido: apr ? `${apr.nome}: “${apr.motivo}”` : "", dispensado: dispensados.has(id) || !!apr?.libera, auto: !dispensados.has(id) && !!apr?.libera });
       }
       // parada longe de qualquer cliente (não conta posto/lava-jato)
