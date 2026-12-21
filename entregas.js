@@ -111,14 +111,14 @@ export function juntarFontes(prim, secs) {
 }
 
 // períodos parados: pontos seguidos a até 80 m do primeiro, por ≥3 min
-export function periodosParados(pts, dia0) {
+export function periodosParados(pts, dia0, minimo = LIM.paradoMin) {
   const out = [];
   let i = 0;
   while (i < pts.length) {
     let j = i;
     while (j + 1 < pts.length && dist(pts[i][1], pts[i][2], pts[j + 1][1], pts[j + 1][2]) < LIM.paradoRaio) j++;
     const min = (pts[j][0] - pts[i][0]) / 60;
-    if (min >= LIM.paradoMin) {
+    if (min >= minimo) {
       const n = j - i + 1;
       let la = 0, lo = 0;
       for (let k = i; k <= j; k++) { la += pts[k][1]; lo += pts[k][2]; }
@@ -153,6 +153,7 @@ export function montarEntregas(mapa0, posicoes, extras = {}, agora = new Date())
     const junto = juntarFontes(prim, secs);
     const pts = limparPts(junto.pts);
     const segs = periodosParados(pts, dia0);
+    const segs2 = periodosParados(pts, dia0, 2); // paradas curtas (o GPS manda ponto a cada ~2 min) só para achar entregas
     // viagens: saída da base -> volta (PARADA ≥3 min na base depois de ter ido a mais de 1,5 km; só passar pela Av. Brasil não conta).
     // Pode haver 2ª saída (Yago 18/12: alguns clientes esperam um carro voltar, carregar e sair de novo).
     const viagens = [];
@@ -207,8 +208,15 @@ export function montarEntregas(mapa0, posicoes, extras = {}, agora = new Date())
       // Yago 18/12: carro que voltou para a base depois da rota = rota terminada, o que faltava conta como feito.
       // Exceto: cliente de 2ª saída enquanto o carro só fez 1 viagem, e carro enguiçado (sem "Resolvido").
       // Yago 18/12: parou até 200 m do cliente (ex.: rua sem acesso para o caminhão) = foi à área do cliente = feito.
-      // Yago 21/12: parou perto (até 400 m, 4+ min) e DEPOIS saiu dali = foi ao cliente (ex.: 948791 a 234 m, 822067 a 301 m).
-      if (st === "naofeito" && stAuto === "provavel" && d != null && (d <= LIM.pertoDist || (d <= LIM.provavelDist && seg && !seg.ultimo))) st = "perto";
+      // Yago 21/12: o carro foi à área do cliente = feito. Comparado com o levantamento real de 21/12:
+      //  - parada curta bem perto (KQJ 609164: 3 min a 18 m; TUM 203456: 2 min a 24 m)
+      //  - parou perto e saiu (948791 a 234 m, 822067 a 301 m) ou está parado ali há 10+ min (KPA 661248, 14 min a 333 m)
+      //  - parada longa um pouco mais longe e saiu (entrega a pé / carrinho: KZB 668038 30 min a 594 m, TUM 916282 8 min a 417 m)
+      if (st === "naofeito") {
+        const ok = segs2.map((s) => ({ s, d: Math.round(dCli(s)) })).filter(({ s, d }) => (d <= 150 && s.min >= 2) || (d <= LIM.pertoDist && s.min >= 4)
+          || (d <= LIM.provavelDist && s.min >= 4 && (!s.ultimo || s.min >= 10)) || (d <= 650 && s.min >= 8 && !s.ultimo)).sort((a, b) => a.d - b.d)[0];
+        if (ok) { st = "perto"; if (!seg || stAuto !== "provavel") { seg = ok.s; d = ok.d; cheg = ok.s.ini; } }
+      }
       if (st === "naofeito" && terminou && !(((extras.trocas || {})[chaveCli(dia0, c.c15)]?.motivo === "2saida" || c.trocaMotivo === "2saida") && viagens.length < 2)) st = "finalizado";
       return { nome: c.nome, codigo: c.codigo, c15: c.c15, rota: c.rota || "", doc: c.doc || "", situacao: c.situacao, st, stAuto,
         aprendido: apr ? APRENDE[apr.tipo]?.nome || apr.tipo : "",
