@@ -7,7 +7,7 @@ import { contextoMapa, trechosDoVeiculo } from "./trechos.js";
 import { KML_FACCOES, lerKmlComunidades } from "./comunidades.js";
 import { CHAVES_COMP, marcarLocais, juntar, desachatar, lerRemoto, gravarRemoto } from "./compartilhar.js";
 import { lerHistorico, campoInfo, dataGps, montarEntregas, aplicarTrocas } from "./entregas.js";
-import { detectarAtencao, juntarEventos } from "./atencao.js";
+import { detectarAtencao, juntarEventos, VIA_EXPRESSA } from "./atencao.js";
 
 
 async function cfg() {
@@ -610,8 +610,23 @@ async function recalcularEntregas() {
 // Pontos de atenção: paradas de 3+ min dentro dos círculos (+ aviso na tela para informar os entregadores)
 async function atualizarAtencao(brutos, posicoes) {
   const { pontosAtencao = {}, atencaoEventos = {}, atencaoNomes = {}, atencaoAvisados = [] } = await chrome.storage.local.get(["pontosAtencao", "atencaoEventos", "atencaoNomes", "atencaoAvisados"]);
-  const novos = detectarAtencao(posicoes, brutos?.mapa?.veiculos || [], pontosAtencao);
-  const todos = juntarEventos(atencaoEventos, novos);
+  const novos = detectarAtencao(posicoes, brutos?.mapa?.veiculos || [], pontosAtencao, new Date(), brutos?.mapa?.poligonos || []);
+  // via expressa pelo OSRM (só coordenadas; guardado por ponto): parada curta ali = engarrafamento
+  const { viaPerto = {} } = await chrome.storage.local.get("viaPerto");
+  for (const [k, e] of Object.entries(novos)) {
+    if (atencaoNomes[k] || e.lat == null) continue;
+    const ck = `${e.lat.toFixed(4)},${e.lon.toFixed(4)}`;
+    if (!(ck in viaPerto)) {
+      try {
+        const j = await (await fetch(`https://router.project-osrm.org/nearest/v1/driving/${e.lon},${e.lat}?number=3`)).json();
+        viaPerto[ck] = (j.waypoints || []).filter((w) => w.distance < 60).map((w) => w.name).join(" | ");
+      } catch { continue; }
+    }
+    if (VIA_EXPRESSA.test(viaPerto[ck] || "") && e.min < 30) delete novos[k];
+  }
+  const ks = Object.keys(viaPerto); if (ks.length > 3000) for (const k of ks.slice(0, ks.length - 3000)) delete viaPerto[k];
+  await chrome.storage.local.set({ viaPerto });
+  const todos = juntarEventos(atencaoEventos, novos, new Date(), atencaoNomes);
   // ponto apagado: some com os eventos dele que ainda não têm nome
   for (const [k, e] of Object.entries(todos)) if (!pontosAtencao[e.ponto] && !atencaoNomes[k]) delete todos[k];
   await chrome.storage.local.set({ atencaoEventos: todos });
