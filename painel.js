@@ -656,6 +656,7 @@ function renderEntregas() {
     const ab = entAbertos.has(c.veicId);
     const nV = (c.viagens || []).length, esp = c.itens.some((x) => x.st === "espera");
     const sit = c.retorno ? (esp ? `<span class="tag yel">na base desde ${hhmm(c.retorno)} · falta cliente (2ª saída?)</span>` : `<span class="tag">terminou ${hhmm(c.retorno)}</span>`)
+      : c.fimLonge ? `<span class="tag">terminou (saiu da região da rota)</span>`
       : c.saida ? `<span class="tag blu">${nV > 1 ? nV + "ª saída" : "em rota"}</span>` : c.semRastreador ? "" : '<span class="tag yel">não saiu</span>';
     const cls = c.retorno && c.faltam ? "yel" : "";
     // enguiço (Yago 18/12): você marca na coluna Problema; aparece na Situação até clicar em Resolvido
@@ -679,7 +680,7 @@ function renderEntregas() {
     if (ab) {
       const bt = (acao, x, txt) => `<button class="mini" data-acao="${acao}" data-c15="${esc((x.c15s || [x.c15]).join(","))}">${txt}</button>`;
       const linhaCli = (x) => {
-        const [cor, txt] = ST[x.st] || ["", x.st];
+        const [cor, txt] = x.fimLonge ? ["grn", "feito (saiu da região da rota)"] : ST[x.st] || ["", x.st];
         const hora = x.chegada ? `${hhmm(x.chegada)}${x.noLocal ? " → agora" : x.saida ? " às " + hhmm(x.saida) : ""}${x.min != null ? ` (${durTxt(x.min)})` : ""}` : "—";
         const dica = x.stAuto === "feita" && x.real ? `Unitrac registrou ${hhmm(x.real)}`
           : x.st === "perto" && x.dist != null ? `carro parou${x.min != null ? " " + durTxt(x.min) : ""} a ${x.dist} m`
