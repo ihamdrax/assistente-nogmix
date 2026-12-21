@@ -58,6 +58,7 @@ chrome.runtime.onMessage.addListener((m, _s, responder) => {
   if (m?.tipo === "checarConflito") { checarConflito(m.chaves || []).then((c) => responder({ ok: true, conflitos: c })).catch((e) => responder({ ok: false, erro: String(e.message || e) })); return true; }
   if (m?.tipo === "syncAgora") { syncar().then(() => responder(true)); return true; }
   if (m?.tipo === "reagendar") { agendar().then(() => responder(true)); return true; }
+  if (m?.tipo === "atualizarNoticias") { coletar("noticias").then(() => responder(true)); return true; }
   if (m?.tipo === "atualizarMapa") { Promise.allSettled([coletar("veiculos"), coletar("mapa")]).then(() => responder(true)); return true; }
   if (m?.tipo === "coletarAgora") { Promise.allSettled([coletar("veiculos"), coletar("historico"), coletar("noticias"), coletar("mapa")]).then(() => responder(true)); return true; }
 });

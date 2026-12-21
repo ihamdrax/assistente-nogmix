@@ -34,7 +34,7 @@ function nav() {
   document.querySelectorAll(".aba").forEach((s) => s.classList.toggle("on", s.id === aba));
 }
 
-let atualizandoMapa = false;
+let atualizandoMapa = false, atualizandoNot = false;
 const botaoAtualizar = () => `<button class="mini" data-acao="atualizarMapa" ${atualizandoMapa ? "disabled" : ""}>${atualizandoMapa ? "Atualizando…" : "Atualizar agora"}</button>
   <span class="mut">${S.erros?.mapa ? "Erro na última leitura: " + esc(S.erros.mapa) : S.coletas?.mapa ? "Última leitura: " + esc(S.coletas.mapa) : "Ainda não lido"}</span>`;
 const botaoDisp = (id, disp) => LEITURA ? "" : `<button class="mini" data-acao="${disp ? "restaurar" : "dispensar"}" data-id="${esc(id)}">${disp ? "Restaurar" : "Remover"}</button>`;
@@ -341,6 +341,10 @@ document.addEventListener("click", async (ev) => {
     await chrome.storage.local.set({ config });
     await chrome.runtime.sendMessage({ tipo: "reagendar" });
     $("c_msg").textContent = "Salvo.";
+  } else if (acao === "atualizarNoticias") {
+    if (atualizandoNot) return;
+    atualizandoNot = true; renderNoticias({ ...PADRAO, ...(S.config || {}) });
+    try { await chrome.runtime.sendMessage({ tipo: "atualizarNoticias" }); } finally { atualizandoNot = false; chaveNoticias = ""; await carregar(); }
   } else if (acao === "atualizarMapa") {
     if (atualizandoMapa) return;
     atualizandoMapa = true; renderParadas(); renderDesvios();
@@ -602,14 +606,14 @@ function renderNoticias(cfg) {
   filtros.pag = Math.min(Math.max(1, filtros.pag), paginas);
   const pag = nts.slice((filtros.pag - 1) * POR_PAGINA, filtros.pag * POR_PAGINA);
   // só redesenha se mudou algo (para não interromper um vídeo que está tocando)
-  const chave = JSON.stringify([fonteNoticias(), filtros, TIPOS.map(contar), pag.map((n) => [n.id, n.dispensado, n.cercas, n.local, n.midias, noticiaNova(n)])]);
+  const chave = JSON.stringify([atualizandoNot, fonteNoticias(), filtros, TIPOS.map(contar), pag.map((n) => [n.id, n.dispensado, n.cercas, n.local, n.midias, noticiaNova(n)])]);
   if (chave === chaveNoticias) return;
   chaveNoticias = chave;
   const paginador = paginas > 1 ? `<div class="paginas">
       <button class="mini" data-pag="${filtros.pag - 1}" ${filtros.pag === 1 ? "disabled" : ""}>‹ Anteriores</button>
       <span>Página ${filtros.pag} de ${paginas}</span>
       <button class="mini" data-pag="${filtros.pag + 1}" ${filtros.pag === paginas ? "disabled" : ""}>Próximas ›</button></div>` : "";
-  $("noticias").innerHTML = `<div class="tipos">${TIPOS.map((t) => `<button data-cat="${t[0]}" class="${t[0] === tipo[0] ? "on" : ""}">${t[1]} <span class="mut">${contar(t)}</span></button>`).join("")}</div>
+  $("noticias").innerHTML = `<div class="tipos"><button class="mini" data-acao="atualizarNoticias" ${atualizandoNot ? "disabled" : ""} style="margin-right:6px">${atualizandoNot ? "Atualizando…" : "🔄 Atualizar"}</button>${TIPOS.map((t) => `<button data-cat="${t[0]}" class="${t[0] === tipo[0] ? "on" : ""}">${t[1]} <span class="mut">${contar(t)}</span></button>`).join("")}</div>
     <div class="filtros"><label><input type="checkbox" data-filtro="verDispN" ${filtros.verDispN ? "checked" : ""}> mostrar removidas</label>
     <label><input type="checkbox" data-filtro="soAlta" ${filtros.soAlta ? "checked" : ""}> só importantes</label>
     <span class="mut">Últimas ${cfg.horasNoticias} h das contas do X. Atualiza a cada ${cfg.minNoticias} min. ${fonteNoticias()}</span></div>
