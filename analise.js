@@ -331,8 +331,13 @@ export function analisarMapa(mapa, rastros, agora, dispensados, opcoes = {}) {
       if (!clis.length) continue; // carro sem cliente (sem bolinha) não está em rota: sem paradas nem desvios
       const apr = lugarAprendido(s.lat, s.lon, aprendidos);
       const mapaUrl = `https://www.google.com/maps?q=${s.lat},${s.lon}`;
-      if (min >= 30) {
-        const degrau = Math.floor(min / 30) * 30, id = `parada:${placa}:${s.data}:${degrau}`; // novo degrau = nova linha, motivo em branco
+      // Yago 21/12: carro que já terminou a rota (voltou à base, saiu da região da rota ou fez todos os clientes) não entra em Paradas
+      const fimEnt = (opcoes.fimEntregas || {})[placa];
+      const terminouRota = [fimRota ? +fimRota : null, fimEnt].filter(Boolean);
+      if (min >= 30 && !(terminouRota.length && +s.ini >= Math.min(...terminouRota))) {
+        // Yago 21/12: fora de cliente sinaliza UMA vez por parada (não a cada 30 min): removida = não volta enquanto o carro
+        // ficar ali; parou em outro lugar = nova linha. Parado EM CLIENTE continua avisando a cada 30 min (novo degrau = nova linha).
+        const degrau = Math.floor(min / 30) * 30, id = noCliente ? `parada:${placa}:${s.data}:${degrau}` : `parada:${placa}:${s.data}`;
         res.paradas.push({ id, veiculo: placa, inicio: hhmm(s.ini), fim: ativa ? "" : hhmm(fim), ativa, degrau, min, degrauTxt: degrau + " min",
           nivel: degrau >= 60 ? "perigo" : "atencao", local: ondeTxt, localDet, noCliente: !!noCliente, mapa: mapaUrl, complexa, lat: s.lat, lon: s.lon,
           aprendido: apr ? `${apr.nome}: “${apr.motivo}”` : "", dispensado: dispensados.has(id) || !!apr?.libera, auto: !dispensados.has(id) && !!apr?.libera });
@@ -512,7 +517,15 @@ export function montarEstado(brutos, dispensados, cfg, agora, cercas) {
     if (!porVeic.has(a.veiculo)) porVeic.set(a.veiculo, []);
     porVeic.get(a.veiculo).push(a);
   }
-  const mapaA = brutos.mapa ? analisarMapa(brutos.mapa, brutos.rastros, agora, dispensados, { aprendidos: brutos.aprendidos || [], comunidades: brutos.comunidades || [] })
+  // fim de rota por carro, vindo da aba Entregas (volta à base / saiu da região da rota / todos os clientes feitos)
+  const fimEntregas = {};
+  const ent = brutos.entregas;
+  if (ent?.carros && new Date(ent.em || 0).toDateString() === agora.toDateString()) for (const c of ent.carros) {
+    if (c.socorro) continue;
+    const fim = c.retorno || c.fimLonge || (c.total > 0 && c.faltam === 0 && c.ultima ? c.ultima + 10 * 60000 : null);
+    if (fim) fimEntregas[placaBase(c.placaReal || c.placa)] = fim;
+  }
+  const mapaA = brutos.mapa ? analisarMapa(brutos.mapa, brutos.rastros, agora, dispensados, { aprendidos: brutos.aprendidos || [], comunidades: brutos.comunidades || [], fimEntregas })
     : { paradas: montarParadasProprias(brutos.rastros, agora, dispensados), desvios: [], porPlaca: {}, rotas: {}, saidas: {}, retornos: {} };
   let veiculos = montarVeiculos(veicL, empresa, agora, cfg.offlineMin, brutos.rastros);
   // só carros em rota (com cliente / bolinha no Acompanhamento de Serviço)

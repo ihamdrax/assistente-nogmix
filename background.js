@@ -185,8 +185,8 @@ async function registrarErro(nome, msg) {
 
 // Ícone com o número de perigos abertos + aviso do Windows quando aparece um perigo novo.
 async function avisar(brutos) {
-  const { dispensados = [], avisados = [], rastros, aprendidos = [], trocasPlaca } = await chrome.storage.local.get(["dispensados", "avisados", "rastros", "aprendidos", "trocasPlaca"]);
-  brutos = { ...brutos, rastros, aprendidos, trocas: trocasPlaca };
+  const { dispensados = [], avisados = [], rastros, aprendidos = [], trocasPlaca, entregas } = await chrome.storage.local.get(["dispensados", "avisados", "rastros", "aprendidos", "trocasPlaca", "entregas"]);
+  brutos = { ...brutos, rastros, aprendidos, trocas: trocasPlaca, entregas };
   const c = await cfg();
   const est = montarEstado(brutos, new Set(dispensados), c, new Date(), CERCAS);
   const abertos = est.perigo.filter((a) => !a.dispensado);

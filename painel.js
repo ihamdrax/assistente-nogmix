@@ -23,7 +23,7 @@ async function carregar() {
     const { comunidades } = await chrome.storage.local.get("comunidades");
     COM = { em: comunidades?.em, lista: comunidades?.lista || [] };
   }
-  E = montarEstado({ ...(S.brutos || {}), trocas: S.trocasPlaca, rastros: S.rastros, aprendidos: S.aprendidos || [], comunidades: COM.lista }, new Set(S.dispensados || []), cfg, new Date(), CERCAS);
+  E = montarEstado({ ...(S.brutos || {}), entregas: S.entregas, trocas: S.trocasPlaca, rastros: S.rastros, aprendidos: S.aprendidos || [], comunidades: COM.lista }, new Set(S.dispensados || []), cfg, new Date(), CERCAS);
   render(cfg);
 }
 
@@ -384,7 +384,7 @@ function renderParadas() {
     <td style="white-space:nowrap">${p.dispensado ? `<span class="mut">${esc(motivos[p.id] || (p.auto ? "aprendido" : "sem motivo"))}</span> ${p.auto ? "" : botaoDisp(p.id, true)}`
       : LEITURA ? "" : `<input class="motivo" data-motivo="${esc(p.id)}" placeholder="motivo (opcional)"> <button class="mini" data-acao="dispensar" data-id="${esc(p.id)}">Remover</button>`}${p.complexa ? ' <span class="complexa">rota complexa</span>' : ""}</td></tr>`;
   $("paradas").innerHTML = `<div class="filtros">${botaoAtualizar()} <label><input type="checkbox" data-filtro="verDispP" ${filtros.verDispP ? "checked" : ""}> mostrar removidas</label>
-    <span class="mut">Paradas de 30 min ou mais fora da base e de oficinas, contadas de 30 em 30 min (amarelo = 30 min, vermelho = 1h ou mais).</span></div>
+    <span class="mut">Paradas de 30 min ou mais fora da base e de oficinas, só enquanto o carro está na rota. Fora de cliente: avisa uma vez por parada. Em cliente: avisa de novo a cada 30 min (amarelo = 30 min, vermelho = 1h ou mais).</span></div>
     ${tabelaParadas("Parados agora", lista.filter((p) => p.ativa), linha, "Nenhum carro parado há 30 min ou mais agora.")}
     ${tabelaParadas("Já saíram", lista.filter((p) => !p.ativa), linha, "Nenhuma parada longa encerrada hoje.")}`;
 }
@@ -541,7 +541,7 @@ function abrirVisualizador(tipo, src, post) {
 function fecharVisualizador() { const v = $("visualizador"); v.classList.remove("on"); v.innerHTML = ""; }
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") { fecharVisualizador(); $("velPop")?.classList.remove("on"); }
-  // Enter no motivo = Remover (a linha some; volta em branco no próximo degrau de 30 min)
+  // Enter no motivo = Remover (fora de cliente: não volta para essa parada; em cliente: volta no próximo degrau de 30 min)
   if (e.key === "Enter" && e.target.classList?.contains("motivo")) {
     e.preventDefault();
     document.querySelector(`[data-acao="dispensar"][data-id="${CSS.escape(e.target.dataset.motivo)}"]`)?.click();
