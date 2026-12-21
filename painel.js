@@ -682,7 +682,8 @@ function renderEntregas() {
         const [cor, txt] = ST[x.st] || ["", x.st];
         const hora = x.chegada ? `${hhmm(x.chegada)}${x.noLocal ? " → agora" : x.saida ? " às " + hhmm(x.saida) : ""}${x.min != null ? ` (${durTxt(x.min)})` : ""}` : "—";
         const dica = x.stAuto === "feita" && x.real ? `Unitrac registrou ${hhmm(x.real)}`
-          : x.stAuto === "provavel" ? `carro parou a ${x.dist} m${x.st === "perto" ? "" : x.dist > 150 ? " (entrega a pé?)" : ""}`
+          : x.st === "perto" && x.dist != null ? `carro parou${x.min != null ? " " + durTxt(x.min) : ""} a ${x.dist} m`
+          : x.stAuto === "provavel" ? `carro parou a ${x.dist} m${x.dist > 150 ? " (entrega a pé?)" : ""}`
           : x.stAuto === "passou" ? (x.dist != null ? `passou a ${x.dist} m, sem parar` : "Unitrac marcou passagem") : "";
         const troca = x.trocaMotivo === "2saida" ? `<span class="tag yel">2ª saída · era ${esc(x.trocadaDe)}</span>`
           : x.trocaMotivo === "problema" ? `<span class="tag red">problema · era ${esc(x.trocadaDe)}</span>`
@@ -715,7 +716,7 @@ function renderEntregas() {
       <div class="card grn"><b>${e.feitas}</b><span>clientes feitos (de ${e.total})${e.provaveis ? ` · ${e.provaveis} confirmados por você` : ""}</span></div>
       <div class="card ${e.faltam ? "red" : ""}"><b>${e.faltam}</b><span>não feitos / pendentes</span></div>
     </div>
-    <p class="mut"><b>Feito</b> = o Unitrac registrou (o carro parou no raio do cliente), o carro parou a até 200 m, ou parou a até 400 m e depois saiu de lá, o carro já voltou para a base ou você clicou em <b>Confirmar</b>. O resto fica <b>não feito</b>. A dica ao lado (ex.: "carro parou a 300 m") ajuda a decidir. <b>2ª saída</b> e <b>Problema</b> passam o cliente para outra placa (pode ser fictícia, ex.: AAA-1111, e depois você troca pela certa).</p>
+    <p class="mut"><b>Feito</b> = o Unitrac registrou (o carro parou no raio do cliente), o carro parou perto do cliente (até 150 m por 2+ min, até 450 m por 4+ min, ou até 650 m por 25+ min e saiu), o carro já voltou para a base ou você clicou em <b>Confirmar</b>. O resto fica <b>não feito</b>. A dica ao lado (ex.: "carro parou a 300 m") ajuda a decidir. <b>2ª saída</b> e <b>Problema</b> passam o cliente para outra placa (pode ser fictícia, ex.: AAA-1111, e depois você troca pela certa).</p>
     <datalist id="placasEnt">${[...new Set((S.brutos?.mapa?.veiculos || []).filter((v) => !/SECUND/i.test(v.grupo || "")).map((v) => v.placa))].sort().map((p) => `<option value="${esc(p)}">`).join("")}</datalist>
     <table><tr><th>Placa</th><th>Entregas</th><th>Faltam</th><th>Saiu da base</th><th>1ª entrega</th><th>Última</th><th>Tempo médio</th><th>Situação</th><th>Problema</th><th>Socorro</th><th style="text-align:center"><button class="mini" data-acao="levantamento" title="Gerar levantamento (placa - notas que faltam)" style="font-size:15px;padding:2px 8px">📄</button></th></tr>
     ${e.carros.map(linhaCarro).join("")}</table>`;
