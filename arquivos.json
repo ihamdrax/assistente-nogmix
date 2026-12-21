@@ -16,5 +16,8 @@
 "painel.html",
 "painel.js",
 "trechos.js",
+"atencao.js",
+"leaflet.js",
+"leaflet.css",
 "arquivos.json"
 ]

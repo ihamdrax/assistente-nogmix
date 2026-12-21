@@ -2,7 +2,7 @@
 // O computador principal (com o token do GitHub) grava dados/compartilhado.enc no repositório; os outros computadores
 // (só com a senha) leem a cada minuto e ficam em modo visualização. O repositório é público, então o arquivo vai
 // CRIPTOGRAFADO (AES-GCM, chave derivada da senha de compartilhamento): sem a senha ninguém lê.
-export const CHAVES_COMP = ["dispensados", "motivos", "aprendidos", "config", "trocasPlaca", "statusCli", "cliAprendidos", "enguicos", "rastReg"];
+export const CHAVES_COMP = ["dispensados", "motivos", "aprendidos", "config", "trocasPlaca", "statusCli", "cliAprendidos", "enguicos", "rastReg", "pontosAtencao", "atencaoNomes"];
 const DONO = "ihamdrax/assistente-nogmix", CAMINHO = "dados/compartilhado.enc";
 const RAW = `https://raw.githubusercontent.com/${DONO}/main/${CAMINHO}`;
 const API = `https://api.github.com/repos/${DONO}/contents/${CAMINHO}`;
@@ -30,7 +30,7 @@ export async function decifrar(texto, senha) {
 // ---------- Sincronização entre VÁRIOS computadores que podem alterar (Yago 18/12) ----------
 // Cada marcação vira uma entrada com horário ("statusCli|<dia>|<c15>" -> {v, t}). Apagar vira {v: null, t}.
 // Ao sincronizar, junta o que está no GitHub com o daqui ficando, em cada entrada, a alteração mais recente.
-const OBJ = ["motivos", "trocasPlaca", "statusCli", "cliAprendidos", "enguicos", "rastReg"];
+const OBJ = ["motivos", "trocasPlaca", "statusCli", "cliAprendidos", "enguicos", "rastReg", "pontosAtencao", "atencaoNomes"];
 const chaveApr = (a) => `${(+a.lat).toFixed(4)},${(+a.lon).toFixed(4)},${a.tipo}`;
 export function achatar(d) {
   const f = {};

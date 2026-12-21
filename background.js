@@ -7,6 +7,7 @@ import { contextoMapa, trechosDoVeiculo } from "./trechos.js";
 import { KML_FACCOES, lerKmlComunidades } from "./comunidades.js";
 import { CHAVES_COMP, marcarLocais, juntar, desachatar, lerRemoto, gravarRemoto } from "./compartilhar.js";
 import { lerHistorico, campoInfo, dataGps, montarEntregas, aplicarTrocas } from "./entregas.js";
+import { detectarAtencao, juntarEventos } from "./atencao.js";
 
 
 async function cfg() {
@@ -604,8 +605,26 @@ async function recalcularEntregas() {
   if (!brutos?.mapa) return;
   const entregas = montarEntregas(brutos.mapa, posicoes, { trocas: trocasPlaca, status: statusCli, cliAprendidos, enguicos }, new Date());
   await chrome.storage.local.set({ entregas });
+  await atualizarAtencao(brutos, posicoes);
+}
+// Pontos de atenção: paradas de 3+ min dentro dos círculos (+ aviso na tela para informar os entregadores)
+async function atualizarAtencao(brutos, posicoes) {
+  const { pontosAtencao = {}, atencaoEventos = {}, atencaoNomes = {}, atencaoAvisados = [] } = await chrome.storage.local.get(["pontosAtencao", "atencaoEventos", "atencaoNomes", "atencaoAvisados"]);
+  const novos = detectarAtencao(posicoes, brutos?.mapa?.veiculos || [], pontosAtencao);
+  const todos = juntarEventos(atencaoEventos, novos);
+  // ponto apagado: some com os eventos dele que ainda não têm nome
+  for (const [k, e] of Object.entries(todos)) if (!pontosAtencao[e.ponto] && !atencaoNomes[k]) delete todos[k];
+  await chrome.storage.local.set({ atencaoEventos: todos });
+  const ja = new Set(atencaoAvisados);
+  for (const [k, e] of Object.entries(novos)) {
+    if (ja.has(k) || atencaoNomes[k]) continue;
+    ja.add(k);
+    const hora = new Date(e.ini).toTimeString().slice(0, 5);
+    chrome.notifications.create("atencao:" + k, { type: "basic", iconUrl: "icone.png", title: `👁 ${e.placa} parou no ponto de atenção`, message: `${pontosAtencao[e.ponto]?.nome || "ponto"} · desde ${hora} (${e.min} min). Informe os entregadores na aba Pontos de atenção.`, priority: 2 });
+  }
+  await chrome.storage.local.set({ atencaoAvisados: [...ja].slice(-500) });
 }
 let recalcT = null;
 chrome.storage.onChanged.addListener((m) => {
-  if (["trocasPlaca", "statusCli", "cliAprendidos", "enguicos"].some((k) => k in m)) { clearTimeout(recalcT); recalcT = setTimeout(() => recalcularEntregas().catch(() => {}), 300); }
+  if (["trocasPlaca", "statusCli", "cliAprendidos", "enguicos", "pontosAtencao"].some((k) => k in m)) { clearTimeout(recalcT); recalcT = setTimeout(() => recalcularEntregas().catch(() => {}), 300); }
 });

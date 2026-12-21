@@ -4,7 +4,7 @@ import { aprender } from "./aprender.js";
 import { chaveTroca, chaveCli, fmtPlaca } from "./entregas.js";
 import { localDe } from "./geo.js";
 
-const ABAS = [["resumo", "Resumo"], ["perigo", "Áreas de perigo"], ["alertas", "Alertas do dia"], ["veiculos", "Veículos / Offline"], ["paradas", "Paradas"], ["desvios", "Desvios de rota"], ["entregas", "Entregas"], ["rastreadores", "Rastreadores"], ["noticias", "Notícias"], ["config", "Configurações"]];
+const ABAS = [["resumo", "Resumo"], ["perigo", "Áreas de perigo"], ["alertas", "Alertas do dia"], ["veiculos", "Veículos / Offline"], ["paradas", "Paradas"], ["desvios", "Desvios de rota"], ["entregas", "Entregas"], ["rastreadores", "Rastreadores"], ["atencao", "Pontos de atenção"], ["noticias", "Notícias"], ["config", "Configurações"]];
 let aba = localStorage.aba || "resumo";
 let LEITURA = false; // computador só de visualização (registros vêm do computador principal)
 let E = null, S = {}, COM = null; // COM = comunidades (grande: lido só quando muda)
@@ -16,7 +16,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 const $ = (id) => document.getElementById(id);
 
 async function carregar() {
-  S = await chrome.storage.local.get(["brutos", "erros", "coletas", "dispensados", "config", "rastros", "motivos", "aprendidos", "velocidades", "somenteLeitura", "mestre", "compartilhadoEm", "entregas", "trocasPlaca", "enguicos", "online", "onlineStatus", "rastReg"]);
+  S = await chrome.storage.local.get(["brutos", "erros", "coletas", "dispensados", "config", "rastros", "motivos", "aprendidos", "velocidades", "somenteLeitura", "mestre", "compartilhadoEm", "entregas", "trocasPlaca", "enguicos", "online", "onlineStatus", "rastReg", "pontosAtencao", "atencaoEventos", "atencaoNomes"]);
   LEITURA = !!S.somenteLeitura && !S.mestre;
   const cfg = { ...PADRAO, ...(S.config || {}) };
   if (!COM || COM.em !== (await chrome.storage.local.get("comunidadesEm")).comunidadesEm) {
@@ -29,7 +29,7 @@ async function carregar() {
 
 function nav() {
   const r = E?.resumo || {};
-  const n = { perigo: r.perigoAbertos, noticias: E ? E.noticias.filter((x) => !x.dispensado && !vistas.has(x.id)).length : 0, veiculos: r.offlinePrimarios, paradas: E ? E.paradas.filter((x) => x.ativa && !x.dispensado).length : 0, desvios: E ? (E.desvios || []).filter((x) => !x.dispensado).length : 0, rastreadores: E ? (E.rastreadores || []).filter((x) => !x.dispensado).length + Object.keys(S.rastReg || {}).length : 0 };
+  const n = { perigo: r.perigoAbertos, noticias: E ? E.noticias.filter((x) => !x.dispensado && !vistas.has(x.id)).length : 0, veiculos: r.offlinePrimarios, paradas: E ? E.paradas.filter((x) => x.ativa && !x.dispensado).length : 0, desvios: E ? (E.desvios || []).filter((x) => !x.dispensado).length : 0, rastreadores: E ? (E.rastreadores || []).filter((x) => !x.dispensado).length + Object.keys(S.rastReg || {}).length : 0, atencao: S ? atSemNome() : 0 };
   $("nav").innerHTML = ABAS.map(([id, t]) => `<button data-aba="${id}" class="${id === aba ? "on" : ""}">${t}${n[id] ? `<span class="badge">${n[id]}</span>` : ""}</button>`).join("");
   document.querySelectorAll(".aba").forEach((s) => s.classList.toggle("on", s.id === aba));
 }
@@ -84,6 +84,7 @@ function render(cfg) {
   renderDesvios();
   renderEntregas();
   renderRastreadores();
+  try { renderAtencao(); } catch (e) { console.error(e); }
   const diag = $("diag") || Object.assign(document.createElement("div"), { id: "diag", className: "mut" });
   if (!diag.isConnected) { diag.style.marginTop = "24px"; $("config").appendChild(diag); }
   const rv = Object.values(S.rastros?.veic || {});
@@ -239,7 +240,7 @@ function renderModo() {
 chrome.storage.onChanged.addListener((mud) => { if (S.mestre && ["dispensados", "motivos", "aprendidos", "config", "trocasPlaca", "statusCli", "cliAprendidos", "enguicos"].some((k) => k in mud)) setTimeout(() => gravarCompartilhado(false), 500); });
 setTimeout(() => gravarCompartilhado(false), 1500);
 
-const CHAVES_BKP = ["dispensados", "motivos", "aprendidos", "config", "velocidades", "trocasPlaca", "statusCli", "cliAprendidos", "enguicos", "rastReg"];
+const CHAVES_BKP = ["dispensados", "motivos", "aprendidos", "config", "velocidades", "trocasPlaca", "statusCli", "cliAprendidos", "enguicos", "rastReg", "pontosAtencao", "atencaoNomes", "atencaoEventos"];
 async function importarArquivo(ev) {
   const f = ev.target.files?.[0]; ev.target.value = "";
   if (!f) return;
@@ -265,6 +266,9 @@ async function importarArquivo(ev) {
       statusCli: { ...(n.statusCli || {}), ...(a.statusCli || {}) },
       enguicos: { ...(n.enguicos || {}), ...(a.enguicos || {}) },
       rastReg: { ...(n.rastReg || {}), ...(a.rastReg || {}) },
+      pontosAtencao: { ...(n.pontosAtencao || {}), ...(a.pontosAtencao || {}) },
+      atencaoNomes: { ...(n.atencaoNomes || {}), ...(a.atencaoNomes || {}) },
+      atencaoEventos: { ...(n.atencaoEventos || {}), ...(a.atencaoEventos || {}) },
       cliAprendidos: { ...(n.cliAprendidos || {}), ...(a.cliAprendidos || {}) },
     });
     if (!a.config && n.config) await chrome.runtime.sendMessage({ tipo: "reagendar" });
@@ -291,6 +295,7 @@ document.addEventListener("click", async (ev) => {
     $("c_onl").textContent = "Salvo. Sincronizando…";
     return;
   }
+  if (acao.startsWith("at") && ["atFiltro", "atIr", "atApagar", "atSalvarNomes", "atEditar"].includes(acao)) return acaoAtencao(acao, b);
   if (acao === "registrarRast" || acao === "apagarRast") { if (!LEITURA) await acaoRast(acao, b); return; }
   if (acao === "carroSocorro" || acao === "desfazerSocorro") { if (!LEITURA) await marcarSocorro(acao, b); return; }
   if (acao === "carroEnguicado" || acao === "carroResolvido") { if (!LEITURA) await marcarEnguico(acao, b.dataset.placa); return; }
@@ -710,6 +715,8 @@ function chavesDaAcao(acao, b) {
   const cliDoCarro = (id) => (carros.find((o) => o.veicId === id)?.itens || []).flatMap((x) => (x.c15s || [x.c15]).map((k) => `trocasPlaca|${d}|c:${k}`));
   switch (acao) {
     case "apagarRast": return [`rastReg|${b.dataset.id}`];
+    case "atApagar": return [`pontosAtencao|${b.dataset.id}`];
+    case "atSalvarNomes": case "atEditar": return [`atencaoNomes|${b.dataset.id}`];
     case "dispensar": case "restaurar": return [`dispensados|${b.dataset.id}`, `motivos|${b.dataset.id}`];
     case "trocarPlaca": return [`trocasPlaca|${d}|${b.dataset.rota}`];
     case "renomearPlaca": return cliDoCarro(b.dataset.id);
@@ -877,3 +884,145 @@ async function acaoRast(acao, b) {
 chrome.storage.onChanged.addListener(() => carregar());
 setInterval(carregar, 30000); // atualiza os tempos offline
 carregar();
+
+// ---------------- PONTOS DE ATENÇÃO (Yago 21/12: suspeita de desvio de carga) ----------------
+// Mapa: "Desenhar círculo" -> clique no centro e arraste para fazer o raio (como no Paint).
+// Toda parada de 3+ min dentro de um círculo vira um registro; vocês informam os entregadores.
+let atMapa = null, atCamada = null, atDesenhando = false, atNovo = null, atCirculos = {}, atFiltro = "7";
+const atHora = (t) => new Date(t).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+const atSemNome = () => Object.entries(S.atencaoEventos || {}).filter(([k, e]) => !(S.atencaoNomes || {})[k]?.nomes && S.pontosAtencao?.[e.ponto] && e.ini > Date.now() - 7 * 864e5).length;
+function atIniciarMapa() {
+  const el = $("atencao");
+  if (!el || atMapa || typeof L === "undefined") return;
+  el.innerHTML = `<div class="filtros">
+      <button class="mini" id="at_desenhar">✏️ Desenhar círculo</button>
+      <span id="at_dica" class="mut">Clique em "Desenhar círculo", depois clique no endereço e arraste para o lado para fazer o raio.</span></div>
+    <div class="filtros"><input id="at_busca" class="entIn" list="at_clis" placeholder="procurar cliente de hoje (nome ou código) ou colar lat, lon" style="width:380px"> <button class="mini" id="at_ir">Ir</button>
+      <datalist id="at_clis"></datalist>
+      <span class="mut" style="margin-left:12px">Mapa:</span> <button class="mini" id="at_sat">Satélite</button> <button class="mini" id="at_ruas">Ruas</button></div>
+    <div id="at_mapa" style="height:460px;border-radius:8px;margin-bottom:10px"></div>
+    <div id="at_lista"></div>`;
+  atMapa = L.map("at_mapa", { zoomControl: true }).setView([-22.86, -43.35], 11);
+  const sat = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19, attribution: "Esri" });
+  const ruas = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19, attribution: "Esri" });
+  const rotulos = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19 });
+  const usar = (q) => { [sat, ruas, rotulos].forEach((c) => atMapa.hasLayer(c) && atMapa.removeLayer(c)); (q === "sat" ? [sat, rotulos] : [ruas]).forEach((c) => c.addTo(atMapa)); localStorage.atMapaTipo = q; };
+  usar(localStorage.atMapaTipo || "sat");
+  $("at_sat").onclick = () => usar("sat"); $("at_ruas").onclick = () => usar("ruas");
+  atCamada = L.layerGroup().addTo(atMapa);
+  $("at_desenhar").onclick = () => {
+    if (LEITURA) return alert("Este computador só visualiza (sem token do compartilhamento).");
+    atDesenhando = !atDesenhando;
+    atMapa.dragging[atDesenhando ? "disable" : "enable"]();
+    $("at_mapa").style.cursor = atDesenhando ? "crosshair" : "";
+    $("at_desenhar").textContent = atDesenhando ? "Cancelar desenho" : "✏️ Desenhar círculo";
+    $("at_dica").textContent = atDesenhando ? "Clique no endereço e, sem soltar, arraste para o lado para fazer o raio." : 'Clique em "Desenhar círculo", depois clique no endereço e arraste para o lado para fazer o raio.';
+  };
+  atMapa.on("mousedown", (ev) => { if (!atDesenhando) return; atNovo = L.circle(ev.latlng, { radius: 1, color: "#f5a623", weight: 2, fillOpacity: 0.2 }).addTo(atMapa); });
+  atMapa.on("mousemove", (ev) => { if (atNovo) { const r = Math.round(atNovo.getLatLng().distanceTo(ev.latlng)); atNovo.setRadius(r); $("at_dica").textContent = `Raio: ${r} m`; } });
+  const terminar = async () => {
+    if (!atNovo) return;
+    const c = atNovo; atNovo = null;
+    $("at_desenhar").click(); // sai do modo desenho
+    const r = Math.round(c.getRadius()), p = c.getLatLng();
+    if (r < 15) { atMapa.removeLayer(c); return alert("Círculo muito pequeno. Clique e ARRASTE para o lado para fazer o raio."); }
+    const nome = (prompt(`Nome deste ponto de atenção (raio ${r} m):\nex.: Mercadinho da esquina - Rua X`, "") || "").trim();
+    atMapa.removeLayer(c);
+    if (!nome) return;
+    const { pontosAtencao = {} } = await chrome.storage.local.get("pontosAtencao");
+    const id = "pa" + Date.now().toString(36);
+    pontosAtencao[id] = { nome, lat: +p.lat.toFixed(6), lon: +p.lng.toFixed(6), raio: r, em: Date.now(), por: S.online?.nome || "" };
+    await chrome.storage.local.set({ pontosAtencao });
+  };
+  atMapa.on("mouseup", terminar);
+  document.addEventListener("mouseup", terminar);
+  const ir = () => {
+    const t = $("at_busca").value.trim(); if (!t) return;
+    const m = t.match(/(-?\d{1,2}[.,]\d+)\s*[,; ]\s*(-?\d{1,3}[.,]\d+)/);
+    if (m) return atMapa.setView([+m[1].replace(",", "."), +m[2].replace(",", ".")], 18);
+    const s = t.toUpperCase();
+    const c = (S.brutos?.mapa?.clientes || []).find((x) => `${x.codigo} - ${x.nome}`.toUpperCase() === s) || (S.brutos?.mapa?.clientes || []).find((x) => String(x.codigo) === t || (x.nome || "").toUpperCase().includes(s));
+    if (!c) return alert("Não achei esse cliente entre os clientes de hoje. Você pode colar as coordenadas (lat, lon) ou navegar no mapa.");
+    atMapa.setView([c.lat, c.lon], 18);
+    L.circleMarker([c.lat, c.lon], { radius: 6, color: "#3b82f6", fillOpacity: 0.9 }).bindTooltip(`${c.codigo} - ${c.nome}`, { permanent: true }).addTo(atCamada);
+  };
+  $("at_ir").onclick = ir;
+}
+function renderAtencao() {
+  atIniciarMapa();
+  if (!atMapa) { const el = $("atencao"); if (el && typeof L === "undefined") el.innerHTML = '<div class="aviso">O mapa não carregou (arquivo leaflet.js faltando). Atualize a extensão.</div>'; return; }
+  if (aba === "atencao") setTimeout(() => atMapa.invalidateSize(), 50);
+  const pontos = S.pontosAtencao || {}, nomes = S.atencaoNomes || {}, evs = S.atencaoEventos || {};
+  // círculos no mapa
+  const chaveDes = JSON.stringify(pontos);
+  if (atCirculos._k !== chaveDes) {
+    for (const [k, c] of Object.entries(atCirculos)) if (k !== "_k") atMapa.removeLayer(c);
+    atCirculos = { _k: chaveDes };
+    for (const [id, p] of Object.entries(pontos)) if (p) atCirculos[id] = L.circle([p.lat, p.lon], { radius: p.raio, color: "#e5484d", weight: 2, fillOpacity: 0.15 }).bindTooltip(`${p.nome} (${p.raio} m)`).addTo(atMapa);
+  }
+  const dl = $("at_clis");
+  if (dl && dl.dataset.n !== String(S.brutos?.mapa?.clientes?.length || 0)) {
+    const cl = S.brutos?.mapa?.clientes || [];
+    dl.innerHTML = [...new Map(cl.map((c) => [c.codigo, c])).values()].map((c) => `<option value="${esc(c.codigo + " - " + c.nome)}">`).join("");
+    dl.dataset.n = String(cl.length);
+  }
+  const lst = $("at_lista");
+  if (["atNomes"].some((c) => document.activeElement?.classList.contains(c)) && lst.contains(document.activeElement)) return;
+  const dias = atFiltro === "tudo" ? 9999 : +atFiltro;
+  const lim = +new Date(new Date().toDateString()) - (dias - 1) * 864e5;
+  const lista = Object.entries(evs).filter(([, e]) => pontos[e.ponto] && e.ini >= lim).map(([k, e]) => ({ k, ...e, n: nomes[k] })).sort((a, b) => b.ini - a.ini);
+  const pendentes = lista.filter((e) => !e.n?.nomes).length;
+  const contPonto = (id) => Object.values(evs).filter((e) => e.ponto === id).length;
+  const linhaPonto = ([id, p]) => `<tr><td><b>${esc(p.nome)}</b></td><td>${p.raio} m</td><td>${contPonto(id)}</td><td class="mut">${p.em ? atHora(p.em) : ""}${p.por ? " · " + esc(p.por) : ""}</td>
+    <td style="white-space:nowrap"><button class="mini" data-acao="atIr" data-id="${esc(id)}">ver no mapa</button> ${LEITURA ? "" : `<button class="mini" data-acao="atApagar" data-id="${esc(id)}">Apagar</button>`}</td></tr>`;
+  const linhaEv = (e) => {
+    const p = pontos[e.ponto], hora = `${atHora(e.ini)}${e.ultimo ? " → agora" : " às " + new Date(e.fim).toTimeString().slice(0, 5)}`;
+    const campo = e.n?.nomes ? `<b>${esc(e.n.nomes)}</b>${e.n.por ? ` <span class="mut">· ${esc(e.n.por)}</span>` : ""} ${LEITURA ? "" : `<button class="mini" data-acao="atEditar" data-id="${esc(e.k)}">editar</button>`}`
+      : LEITURA ? '<span class="tag yel">falta informar</span>' : `<input class="entIn atNomes" data-ev="${esc(e.k)}" placeholder="nome dos entregadores (ex.: João, Pedro)" style="width:300px"> <button class="mini" data-acao="atSalvarNomes" data-id="${esc(e.k)}">Salvar</button>`;
+    return `<tr class="${e.n?.nomes ? "" : "atPend"}"><td style="white-space:nowrap">${hora}</td><td>${e.min} min</td><td><b>${esc(e.placa)}</b></td><td>${esc(p?.nome || "")} <span class="mut">(${e.dist} m do centro)</span></td><td style="white-space:nowrap">${campo}</td></tr>`;
+  };
+  // quem mais aparece
+  const porNome = {};
+  for (const [k, e] of Object.entries(evs)) {
+    const t = nomes[k]?.nomes; if (!t || !pontos[e.ponto]) continue;
+    for (const n of t.split(/,|;|\/|\se\s/i).map((x) => x.trim()).filter(Boolean)) {
+      const key = n.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase();
+      const o = (porNome[key] = porNome[key] || { nome: n, vezes: 0, min: 0, placas: new Set(), pontos: new Set(), ult: 0 });
+      o.vezes++; o.min += e.min; o.placas.add(e.placa); o.pontos.add(pontos[e.ponto].nome); o.ult = Math.max(o.ult, e.ini);
+    }
+  }
+  const ranking = Object.values(porNome).sort((a, b) => b.vezes - a.vezes || b.min - a.min);
+  const lp = Object.entries(pontos).filter(([, p]) => p);
+  lst.innerHTML = `<h2>Pontos marcados (${lp.length})</h2>
+    ${lp.length ? `<table><tr><th>Ponto</th><th>Raio</th><th>Paradas</th><th>Criado</th><th></th></tr>${lp.map(linhaPonto).join("")}</table>` : '<div class="vazio">Nenhum ponto ainda. Use "Desenhar círculo" no mapa.</div>'}
+    <h2>Paradas de ${"3"}+ min dentro dos pontos ${pendentes ? `<span class="tag yel">${pendentes} sem nome dos entregadores</span>` : ""}</h2>
+    <div class="filtros">Período: ${[["1", "hoje"], ["7", "7 dias"], ["30", "30 dias"], ["tudo", "tudo"]].map(([v, t]) => `<button class="mini${atFiltro === v ? " on" : ""}" data-acao="atFiltro" data-id="${v}">${t}</button>`).join(" ")}
+      <span class="mut">Só carros em rota (com clientes) e com rastreador. Atualiza a cada leitura do mapa (10 min).</span></div>
+    ${lista.length ? `<table><tr><th>Quando</th><th>Tempo</th><th>Placa</th><th>Ponto</th><th>Entregadores</th></tr>${lista.slice(0, 300).map(linhaEv).join("")}</table>` : '<div class="vazio">Nenhuma parada nos pontos neste período.</div>'}
+    ${ranking.length ? `<h2>Entregadores que mais aparecem</h2><table><tr><th>Nome</th><th>Vezes</th><th>Tempo parado</th><th>Placas</th><th>Pontos</th><th>Última</th></tr>
+      ${ranking.map((o) => `<tr><td><b>${esc(o.nome)}</b></td><td>${o.vezes}</td><td>${durTxt(o.min)}</td><td>${esc([...o.placas].join(", "))}</td><td>${esc([...o.pontos].join(", "))}</td><td class="mut">${atHora(o.ult)}</td></tr>`).join("")}</table>` : ""}`;
+}
+async function acaoAtencao(acao, b) {
+  const id = b.dataset.id;
+  if (acao === "atFiltro") { atFiltro = id; return renderAtencao(); }
+  if (acao === "atIr") { const p = S.pontosAtencao?.[id]; if (p) { atMapa.setView([p.lat, p.lon], 17); window.scrollTo({ top: 0, behavior: "smooth" }); } return; }
+  if (LEITURA) return;
+  if (acao === "atApagar") {
+    const { pontosAtencao = {} } = await chrome.storage.local.get("pontosAtencao");
+    if (!confirm(`Apagar o ponto "${pontosAtencao[id]?.nome}"? As paradas já com nome dos entregadores continuam guardadas.`)) return;
+    delete pontosAtencao[id];
+    return chrome.storage.local.set({ pontosAtencao });
+  }
+  const { atencaoNomes = {} } = await chrome.storage.local.get("atencaoNomes");
+  if (acao === "atSalvarNomes") {
+    const v = document.querySelector(`.atNomes[data-ev="${CSS.escape(id)}"]`)?.value.trim();
+    if (!v) return alert("Escreva o nome dos entregadores.");
+    atencaoNomes[id] = { nomes: v, em: Date.now(), por: S.online?.nome || "" };
+    document.activeElement?.blur();
+  } else if (acao === "atEditar") {
+    const v = prompt("Nome dos entregadores:", atencaoNomes[id]?.nomes || "");
+    if (v == null) return;
+    if (v.trim()) atencaoNomes[id] = { nomes: v.trim(), em: Date.now(), por: S.online?.nome || "" }; else delete atencaoNomes[id];
+  }
+  await chrome.storage.local.set({ atencaoNomes });
+}

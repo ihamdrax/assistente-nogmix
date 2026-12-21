@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <title>Assistente NOGMIX</title>
 <link rel="icon" href="icone.png">
+<link rel="stylesheet" href="leaflet.css">
 <style>
   :root { --bg:#16181d; --card:#20232a; --txt:#e6e6e6; --mut:#8b919c; --red:#e5484d; --yel:#f5a524; --grn:#30a46c; --blu:#3e8ed0; }
   * { box-sizing:border-box; }
@@ -75,6 +76,8 @@
   label.campo { display:block; margin:10px 0 4px; color:var(--mut); }
   input[type=number], textarea { background:#0f1115; color:var(--txt); border:1px solid #2a2e36; border-radius:4px; padding:6px; width:100%; max-width:700px; font:inherit; }
   input[type=number] { width:100px; }
+  tr.atPend > td { background:rgba(245,166,35,.13); } button.mini.on { outline:1px solid var(--mut); }
+  #at_mapa .leaflet-tooltip { font-size:12px; }
   tr.zb > td {background:rgba(255,255,255,.07)}
     tr.fimEnt > td { background:rgba(46,160,67,.22); } tr.fimEnt > td:first-child { box-shadow: inset 4px 0 0 #2ea043; }
   .entIn { background:#0f1115; color:var(--txt); border:1px solid #2a2e36; border-radius:4px; padding:3px 6px; font:inherit; font-size:13px; }
@@ -92,10 +95,12 @@
   <section class="aba" id="desvios"></section>
   <section class="aba" id="entregas"></section>
   <section class="aba" id="rastreadores"></section>
+  <section class="aba" id="atencao"></section>
   <section class="aba" id="noticias"></section>
   <div id="visualizador"></div>
   <section class="aba" id="config"></section>
 </main>
+<script src="leaflet.js"></script>
 <script type="module" src="painel.js"></script>
 </body>
 </html>
