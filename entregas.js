@@ -211,10 +211,13 @@ export function montarEntregas(mapa0, posicoes, extras = {}, agora = new Date())
       // Yago 21/12: o carro foi à área do cliente = feito. Comparado com o levantamento real de 21/12:
       //  - parada curta bem perto (KQJ 609164: 3 min a 18 m; TUM 203456: 2 min a 24 m)
       //  - parou perto e saiu (948791 a 234 m, 822067 a 301 m) ou está parado ali há 10+ min (KPA 661248, 14 min a 333 m)
-      //  - parada longa um pouco mais longe e saiu (entrega a pé / carrinho: KZB 668038 30 min a 594 m, TUM 916282 8 min a 417 m)
+      //  - um pouco mais longe e saiu (a pé / carrinho): TUM 916282 8 min a 417 m; KZB 668038 30 min a 594 m (até 650 m só com 25+ min;
+//    KZA 203680 21 min a 532 m NÃO foi entregue)
       if (st === "naofeito") {
-        const ok = segs2.map((s) => ({ s, d: Math.round(dCli(s)) })).filter(({ s, d }) => (d <= 150 && s.min >= 2) || (d <= LIM.pertoDist && s.min >= 4)
-          || (d <= LIM.provavelDist && s.min >= 4 && (!s.ultimo || s.min >= 10)) || (d <= 650 && s.min >= 8 && !s.ultimo)).sort((a, b) => a.d - b.d)[0];
+        // só paradas depois de sair da base e fora dela (a noite parado na base não conta)
+        const naRua = (s) => (!saida || s.fim > saida) && dist(s.lat, s.lon, basePt[0], basePt[1]) > LIM.baseDist;
+        const ok = segs2.filter(naRua).map((s) => ({ s, d: Math.round(dCli(s)) })).filter(({ s, d }) => (d <= 150 && s.min >= 2) || (d <= LIM.pertoDist && s.min >= 4)
+          || (d <= 450 && s.min >= 4 && (!s.ultimo || s.min >= 10)) || (d <= 650 && s.min >= 25 && !s.ultimo)).sort((a, b) => a.d - b.d)[0];
         if (ok) { st = "perto"; if (!seg || stAuto !== "provavel") { seg = ok.s; d = ok.d; cheg = ok.s.ini; } }
       }
       if (st === "naofeito" && terminou && !(((extras.trocas || {})[chaveCli(dia0, c.c15)]?.motivo === "2saida" || c.trocaMotivo === "2saida") && viagens.length < 2)) st = "finalizado";
