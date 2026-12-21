@@ -207,7 +207,8 @@ export function montarEntregas(mapa0, posicoes, extras = {}, agora = new Date())
       // Yago 18/12: carro que voltou para a base depois da rota = rota terminada, o que faltava conta como feito.
       // Exceto: cliente de 2ª saída enquanto o carro só fez 1 viagem, e carro enguiçado (sem "Resolvido").
       // Yago 18/12: parou até 200 m do cliente (ex.: rua sem acesso para o caminhão) = foi à área do cliente = feito.
-      if (st === "naofeito" && stAuto === "provavel" && d != null && d <= LIM.pertoDist) st = "perto";
+      // Yago 21/12: parou perto (até 400 m, 4+ min) e DEPOIS saiu dali = foi ao cliente (ex.: 948791 a 234 m, 822067 a 301 m).
+      if (st === "naofeito" && stAuto === "provavel" && d != null && (d <= LIM.pertoDist || (d <= LIM.provavelDist && seg && !seg.ultimo))) st = "perto";
       if (st === "naofeito" && terminou && !(((extras.trocas || {})[chaveCli(dia0, c.c15)]?.motivo === "2saida" || c.trocaMotivo === "2saida") && viagens.length < 2)) st = "finalizado";
       return { nome: c.nome, codigo: c.codigo, c15: c.c15, rota: c.rota || "", doc: c.doc || "", situacao: c.situacao, st, stAuto,
         aprendido: apr ? APRENDE[apr.tipo]?.nome || apr.tipo : "",

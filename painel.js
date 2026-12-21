@@ -644,7 +644,7 @@ document.addEventListener("change", (ev) => {
 const entAbertos = new Set();
 const hhmm = (t) => (t ? new Date(t).toTimeString().slice(0, 5) : "—");
 const durTxt = (m) => (m == null ? "" : m >= 60 ? `${Math.floor(m / 60)}h${String(m % 60).padStart(2, "0")}m` : `${m}m`);
-const ST = { feito: ["grn", "feito"], confirmado: ["grn", "feito (confirmado)"], finalizado: ["grn", "feito (voltou à base)"], perto: ["grn", "feito (área do cliente)"], naofeito: ["red", "não feito"], pendente: ["yel", "pendente"] };
+const ST = { feito: ["grn", "feito"], confirmado: ["grn", "feito (confirmado)"], finalizado: ["grn", "feito (voltou à base)"], perto: ["grn", "feito (parou perto)"], naofeito: ["red", "não feito"], pendente: ["yel", "pendente"] };
 function renderEntregas() {
   const el = $("entregas"); if (!el) return;
   if (document.activeElement?.classList.contains("entIn")) return; // não apaga o que está sendo digitado
@@ -680,7 +680,7 @@ function renderEntregas() {
         const [cor, txt] = ST[x.st] || ["", x.st];
         const hora = x.chegada ? `${hhmm(x.chegada)}${x.noLocal ? " → agora" : x.saida ? " às " + hhmm(x.saida) : ""}${x.min != null ? ` (${durTxt(x.min)})` : ""}` : "—";
         const dica = x.stAuto === "feita" && x.real ? `Unitrac registrou ${hhmm(x.real)}`
-          : x.stAuto === "provavel" ? `carro parou a ${x.dist} m${x.dist > 150 ? " (entrega a pé?)" : ""}`
+          : x.stAuto === "provavel" ? `carro parou a ${x.dist} m${x.st === "perto" ? "" : x.dist > 150 ? " (entrega a pé?)" : ""}`
           : x.stAuto === "passou" ? (x.dist != null ? `passou a ${x.dist} m, sem parar` : "Unitrac marcou passagem") : "";
         const troca = x.trocaMotivo === "2saida" ? `<span class="tag yel">2ª saída · era ${esc(x.trocadaDe)}</span>`
           : x.trocaMotivo === "problema" ? `<span class="tag red">problema · era ${esc(x.trocadaDe)}</span>`
@@ -713,7 +713,7 @@ function renderEntregas() {
       <div class="card grn"><b>${e.feitas}</b><span>clientes feitos (de ${e.total})${e.provaveis ? ` · ${e.provaveis} confirmados por você` : ""}</span></div>
       <div class="card ${e.faltam ? "red" : ""}"><b>${e.faltam}</b><span>não feitos / pendentes</span></div>
     </div>
-    <p class="mut"><b>Feito</b> = o Unitrac registrou (o carro parou no raio do cliente), o carro parou a até 200 m (área do cliente), o carro já voltou para a base ou você clicou em <b>Confirmar</b>. O resto fica <b>não feito</b>. A dica ao lado (ex.: "carro parou a 300 m") ajuda a decidir. <b>2ª saída</b> e <b>Problema</b> passam o cliente para outra placa (pode ser fictícia, ex.: AAA-1111, e depois você troca pela certa).</p>
+    <p class="mut"><b>Feito</b> = o Unitrac registrou (o carro parou no raio do cliente), o carro parou a até 200 m, ou parou a até 400 m e depois saiu de lá, o carro já voltou para a base ou você clicou em <b>Confirmar</b>. O resto fica <b>não feito</b>. A dica ao lado (ex.: "carro parou a 300 m") ajuda a decidir. <b>2ª saída</b> e <b>Problema</b> passam o cliente para outra placa (pode ser fictícia, ex.: AAA-1111, e depois você troca pela certa).</p>
     <datalist id="placasEnt">${[...new Set((S.brutos?.mapa?.veiculos || []).filter((v) => !/SECUND/i.test(v.grupo || "")).map((v) => v.placa))].sort().map((p) => `<option value="${esc(p)}">`).join("")}</datalist>
     <table><tr><th>Placa</th><th>Entregas</th><th>Faltam</th><th>Saiu da base</th><th>1ª entrega</th><th>Última</th><th>Tempo médio</th><th>Situação</th><th>Problema</th><th>Socorro</th></tr>
     ${e.carros.map(linhaCarro).join("")}</table>`;
