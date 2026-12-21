@@ -1049,7 +1049,7 @@ async function acaoAtencao(acao, b) {
 // Levantamento (Yago 21/12): "PLACA - notas que faltam", na ordem da lista. Só as letras da placa (DRE - 5);
 // se duas placas diferentes têm as mesmas letras, usa os números (RJL-0A12 e RJL-5H32 -> 0A12 - 1 / 5H32 - 6).
 function gerarLevantamento() {
-  const notas = (c) => c.itens.filter((x) => !["feito", "confirmado", "finalizado", "perto"].includes(x.st)).reduce((n, x) => n + (x.c15s?.length || 1), 0);
+  const notas = (c) => c.faltam || 0; // Yago 21/12: igual à coluna "Faltam" (cliente com 2 notas conta 1)
   const carros = (S.entregas?.carros || []).filter((c) => notas(c) > 0); // Yago: só os que ainda têm notas
   const real = (c) => c.placaReal || c.placa;
   const porLetras = {};
