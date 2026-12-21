@@ -16,7 +16,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 const $ = (id) => document.getElementById(id);
 
 async function carregar() {
-  S = await chrome.storage.local.get(["brutos", "erros", "coletas", "dispensados", "config", "rastros", "motivos", "aprendidos", "velocidades", "somenteLeitura", "mestre", "compartilhadoEm", "entregas", "trocasPlaca", "enguicos", "online", "onlineStatus", "rastReg", "pontosAtencao", "atencaoEventos", "atencaoNomes"]);
+  S = await chrome.storage.local.get(["brutos", "erros", "coletas", "dispensados", "config", "rastros", "motivos", "aprendidos", "velocidades", "somenteLeitura", "mestre", "compartilhadoEm", "entregas", "trocasPlaca", "enguicos", "online", "onlineStatus", "rastReg", "pontosAtencao", "atencaoEventos", "atencaoNomes", "noticiasPub"]);
   LEITURA = !!S.somenteLeitura && !S.mestre;
   const cfg = { ...PADRAO, ...(S.config || {}) };
   if (!COM || COM.em !== (await chrome.storage.local.get("comunidadesEm")).comunidadesEm) {
@@ -581,6 +581,17 @@ function marcarVistas() {
   if (mudou) localStorage.noticiasVistas = JSON.stringify([...vistas].slice(-3000));
 }
 const noticiaNova = (n) => !(vistasAoAbrir || vistas).has(n.id);
+// de onde vieram as notícias: do X deste computador ou do computador logado no X (via GitHub)
+function fonteNoticias() {
+  const f = S.noticiasPub || {};
+  if (f.fonte === "X") return "Fonte: X deste computador" + (S.online?.token ? " (repassando aos outros computadores)." : ".");
+  if (f.fonte === "compartilhado") {
+    const h = f.recebidoEm ? new Date(f.recebidoEm).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : "?";
+    const velho = f.recebidoEm && Date.now() - f.recebidoEm > 60 * 60000;
+    return `Recebidas de ${esc(f.recebidoDe || "outro computador")} (atualizadas às ${h})${velho ? ' <b style="color:var(--yel)">· sem atualizar há mais de 1 h: o computador logado no X está desligado ou deslogado?</b>' : "."}`;
+  }
+  return "";
+}
 function renderNoticias(cfg) {
   const tipo = TIPOS.find((t) => t[0] === filtros.cat) || TIPOS[0];
   const todas = E.noticias.filter((n) => (filtros.verDispN || !n.dispensado) && (!filtros.soAlta || n.alta));
@@ -590,7 +601,7 @@ function renderNoticias(cfg) {
   filtros.pag = Math.min(Math.max(1, filtros.pag), paginas);
   const pag = nts.slice((filtros.pag - 1) * POR_PAGINA, filtros.pag * POR_PAGINA);
   // só redesenha se mudou algo (para não interromper um vídeo que está tocando)
-  const chave = JSON.stringify([filtros, TIPOS.map(contar), pag.map((n) => [n.id, n.dispensado, n.cercas, n.local, n.midias, noticiaNova(n)])]);
+  const chave = JSON.stringify([fonteNoticias(), filtros, TIPOS.map(contar), pag.map((n) => [n.id, n.dispensado, n.cercas, n.local, n.midias, noticiaNova(n)])]);
   if (chave === chaveNoticias) return;
   chaveNoticias = chave;
   const paginador = paginas > 1 ? `<div class="paginas">
@@ -600,7 +611,7 @@ function renderNoticias(cfg) {
   $("noticias").innerHTML = `<div class="tipos">${TIPOS.map((t) => `<button data-cat="${t[0]}" class="${t[0] === tipo[0] ? "on" : ""}">${t[1]} <span class="mut">${contar(t)}</span></button>`).join("")}</div>
     <div class="filtros"><label><input type="checkbox" data-filtro="verDispN" ${filtros.verDispN ? "checked" : ""}> mostrar removidas</label>
     <label><input type="checkbox" data-filtro="soAlta" ${filtros.soAlta ? "checked" : ""}> só importantes</label>
-    <span class="mut">Últimas ${cfg.horasNoticias} h das contas do X. Atualiza a cada ${cfg.minNoticias} min.</span></div>
+    <span class="mut">Últimas ${cfg.horasNoticias} h das contas do X. Atualiza a cada ${cfg.minNoticias} min. ${fonteNoticias()}</span></div>
     ${pag.map((n) => `<div class="noticia ${noticiaNova(n) ? "alta nova" : ""} ${n.dispensado ? "dim" : ""}">
       <div class="cab"><b>@${esc(n.conta)}</b> ${n.data} ${n.categorias.map((c) => `<span class="tag ${/Tiroteio|Roubo/.test(c) ? "red" : /Trânsito|Acidente/.test(c) ? "yel" : "blu"}">${c}</span>`).join("")}
       ${n.cercas.length ? `<span class="tag red">📍 ${n.cercas.map(esc).join(", ")}</span>` : ""}

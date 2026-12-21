@@ -5,7 +5,7 @@ import { PADRAO, montarEstado, atualizarRastros, registrarVelocidades, placaBase
 import { CERCAS, CERCAS_INFO } from "./cercas.js";
 import { contextoMapa, trechosDoVeiculo } from "./trechos.js";
 import { KML_FACCOES, lerKmlComunidades } from "./comunidades.js";
-import { CHAVES_COMP, marcarLocais, juntar, desachatar, lerRemoto, gravarRemoto } from "./compartilhar.js";
+import { CHAVES_COMP, marcarLocais, juntar, desachatar, lerRemoto, gravarRemoto, publicarNoticias, lerNoticiasOnline } from "./compartilhar.js";
 import { lerHistorico, campoInfo, dataGps, montarEntregas, aplicarTrocas } from "./entregas.js";
 import { detectarAtencao, juntarEventos, VIA_EXPRESSA } from "./atencao.js";
 
@@ -156,7 +156,7 @@ async function coletar(nome) {
       await salvar({ mapa }, ["mapa"]);
       try { await atualizarEntregas(mapa); } catch (e) { await registrarErro("entregas", String(e.message || e)); }
     } else if (nome === "noticias") {
-      await salvar({ posts: await lerNoticias() }, ["noticias"]);
+      await salvar({ posts: await noticiasComCompartilhamento() }, ["noticias"]);
     }
   } catch (e) {
     await registrarErro(nome, String(e.message || e));
@@ -345,6 +345,37 @@ async function documentoOculto() {
   try {
     await chrome.offscreen.createDocument({ url: "oculto.html", reasons: ["DOM_PARSER"], justification: "Ler as últimas postagens dos perfis do X" });
   } catch (e) { if (!/single offscreen|already/i.test(String(e))) throw e; }
+}
+
+// Yago 21/12: os outros computadores não entram no X. Quem está logado no X (e tem token) publica as notícias
+// criptografadas no GitHub; quem não consegue ler o X recebe de lá (só com a senha do compartilhamento).
+async function noticiasComCompartilhamento() {
+  const { online = {}, noticiasPub = {} } = await chrome.storage.local.get(["online", "noticiasPub"]);
+  let posts = null, erroX = null;
+  // sem login no X não adianta tentar toda hora: tenta de novo a cada 30 min
+  if (!(noticiasPub.falhouX && Date.now() - noticiasPub.falhouX < 30 * 60000)) {
+    try { posts = await lerNoticias(); noticiasPub.falhouX = 0; } catch (e) { erroX = e; noticiasPub.falhouX = Date.now(); }
+  }
+  if (posts?.length) {
+    const ids = posts.map((p) => p.id).sort().join(",");
+    if (online.token && online.senha && ids !== noticiasPub.ids && Date.now() - (noticiasPub.em || 0) > 4 * 60000) {
+      try { if (await publicarNoticias(online.token, online.senha, posts, online.nome || "")) Object.assign(noticiasPub, { ids, em: Date.now() }); }
+      catch (e) { noticiasPub.erroPub = String(e.message || e); }
+    }
+    noticiasPub.fonte = "X";
+    await chrome.storage.local.set({ noticiasPub });
+    return posts;
+  }
+  if (online.senha) {
+    const d = await lerNoticiasOnline(online.senha).catch((e) => { throw new Error("notícias: " + (e.message || e)); });
+    if (d?.posts) {
+      Object.assign(noticiasPub, { fonte: "compartilhado", recebidoDe: d.por || "", recebidoEm: d.em });
+      await chrome.storage.local.set({ noticiasPub });
+      return d.posts;
+    }
+  }
+  await chrome.storage.local.set({ noticiasPub });
+  throw erroX || new Error("Sem notícias: entre no X neste Chrome, ou coloque a senha do Compartilhamento online para receber do computador logado no X");
 }
 
 async function lerNoticias() {

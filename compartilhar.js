@@ -99,3 +99,26 @@ export async function lerOnline(senha) {
   if (!r.ok) throw new Error("não consegui ler do GitHub (" + r.status + ")");
   return decifrar(await r.text(), senha);
 }
+
+// ---------- Notícias compartilhadas (Yago 21/12) ----------
+// Só o computador logado no X (e com token) lê o X e grava as postagens CRIPTOGRAFADAS em dados/noticias.enc.
+// Os outros computadores não precisam entrar no X: leem daqui com a senha.
+const CAM_NOT = "dados/noticias.enc";
+const API_NOT = `https://api.github.com/repos/${DONO}/contents/${CAM_NOT}`;
+const RAW_NOT = `https://raw.githubusercontent.com/${DONO}/main/${CAM_NOT}`;
+export async function publicarNoticias(token, senha, posts, por = "") {
+  const r0 = await fetch(API_NOT + "?ref=main&t=" + Date.now(), { headers: cabecalho(token), cache: "no-store" });
+  if (r0.status === 401 || r0.status === 403) throw new Error("token do GitHub recusado");
+  const sha = r0.ok ? (await r0.json()).sha : undefined;
+  const conteudo = await cifrar({ em: Date.now(), por, posts }, senha);
+  const r = await fetch(API_NOT, { method: "PUT", headers: { ...cabecalho(token), "Content-Type": "application/json" },
+    body: JSON.stringify({ message: "notícias do assistente", content: btoa(conteudo), branch: "main", ...(sha ? { sha } : {}) }) });
+  if (!r.ok && r.status !== 409 && r.status !== 422) throw new Error("GitHub respondeu " + r.status + " ao gravar notícias");
+  return r.ok;
+}
+export async function lerNoticiasOnline(senha) {
+  const r = await fetch(RAW_NOT + "?t=" + Date.now(), { cache: "no-store" });
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error("não consegui ler as notícias do GitHub (" + r.status + ")");
+  return decifrar(await r.text(), senha);
+}
