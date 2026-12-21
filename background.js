@@ -358,6 +358,7 @@ async function noticiasComCompartilhamento() {
   noticiasPub.abasX = abasX.length; noticiasPub.abasAnon = abasX.filter((t) => t.incognito).length;
   noticiasPub.anonPermitido = await chrome.extension.isAllowedIncognitoAccess();
   if (abasX.length || !(noticiasPub.falhouX && Date.now() - noticiasPub.falhouX < 30 * 60000)) {
+    noticiasPub.tentouX = Date.now();
     try { posts = await lerNoticias(); noticiasPub.falhouX = 0; noticiasPub.erroX = ""; } catch (e) { erroX = e; noticiasPub.falhouX = Date.now(); noticiasPub.erroX = String(e.message || e); }
   }
   if (posts?.length) {
@@ -416,7 +417,9 @@ async function LER_X_ABA(contas) {
     const out = [], erros = [];
     for (const conta of contas) {
       try {
-        const t = await (await fetch("https://x.com/" + conta, { credentials: "include" })).text();
+        const resp = await fetch("https://x.com/" + conta, { credentials: "include" });
+        if (!resp.ok) { erros.push(conta + " (HTTP " + resp.status + ")"); continue; }
+        const t = await resp.text();
         const d = new DOMParser().parseFromString(t, "text/html");
         const midias = midiasDaPagina(t);
         for (const a of d.querySelectorAll("article")) {
@@ -434,7 +437,7 @@ async function LER_X_ABA(contas) {
             foto: links.some((h) => /\/photo\//.test(h)), midias: midias[st[2]] || [] });
         }
         if (!d.querySelector("article")) erros.push(conta);
-      } catch (e) { erros.push(conta); }
+      } catch (e) { erros.push(conta + " (" + (e.message || e) + ")"); }
       await new Promise((r) => setTimeout(r, 800));
     }
     return { posts: out, erros };
@@ -453,7 +456,7 @@ async function lerNoticias() {
       const [res] = await chrome.scripting.executeScript({ target: { tabId: t.id }, func: LER_X_ABA, args: [contas] });
       const r = res?.result;
       if (r && r.erros.length < contas.length && r.posts.length) return r.posts;
-      falhaAba = `a aba do X${t.incognito ? " anônima" : ""} não mostrou postagens (está logada?)`;
+      falhaAba = `a aba do X${t.incognito ? " anônima" : ""} não mostrou postagens (está logada?)${r?.erros?.length ? " · falhas: " + r.erros.slice(0, 3).join(", ") : ""}`;
     } catch (e) { falhaAba = "não consegui ler a aba do X: " + (e.message || e); }
   }
   await documentoOculto();
