@@ -923,10 +923,12 @@ function atIniciarMapa() {
       <span class="mut" style="margin-left:12px">Mapa:</span> <button class="mini" id="at_sat">Satélite</button> <button class="mini" id="at_ruas">Ruas</button></div>
     <div id="at_mapa" style="height:460px;border-radius:8px;margin-bottom:10px"></div>
     <div id="at_lista"></div>`;
-  atMapa = L.map("at_mapa", { zoomControl: true }).setView([-22.86, -43.35], 11);
-  const sat = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19, attribution: "Esri" });
-  const ruas = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19, attribution: "Esri" });
-  const rotulos = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19 });
+  // Yago 21/12: só o estado do RJ (não deixa arrastar/afastar para MG, SP etc.)
+  const RJ = L.latLngBounds([-23.45, -45.0], [-20.70, -40.90]);
+  atMapa = L.map("at_mapa", { zoomControl: true, maxBounds: RJ, maxBoundsViscosity: 1, minZoom: 8 }).setView([-22.86, -43.35], 11);
+  const sat = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19, bounds: RJ, attribution: "Esri" });
+  const ruas = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19, bounds: RJ, attribution: "Esri" });
+  const rotulos = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19, bounds: RJ });
   const usar = (q) => { [sat, ruas, rotulos].forEach((c) => atMapa.hasLayer(c) && atMapa.removeLayer(c)); (q === "sat" ? [sat, rotulos] : [ruas]).forEach((c) => c.addTo(atMapa)); localStorage.atMapaTipo = q; };
   usar(localStorage.atMapaTipo || "sat");
   $("at_sat").onclick = () => usar("sat"); $("at_ruas").onclick = () => usar("ruas");
