@@ -897,8 +897,8 @@ function atIniciarMapa() {
   el.innerHTML = `<div class="filtros">
       <button class="mini" id="at_desenhar">✏️ Desenhar círculo</button>
       <span id="at_dica" class="mut">Clique em "Desenhar círculo", depois clique no endereço e arraste para o lado para fazer o raio.</span></div>
-    <div class="filtros"><input id="at_busca" class="entIn" list="at_clis" placeholder="procurar cliente de hoje (nome ou código) ou colar lat, lon" style="width:380px"> <button class="mini" id="at_ir">Ir</button>
-      <datalist id="at_clis"></datalist>
+    <div class="filtros"><input id="at_busca" class="entIn" list="at_clis" placeholder="procurar endereço (ex.: Rua André Cavalcanti, 10, Centro) ou colar lat, lon" style="width:420px"> <button class="mini" id="at_ir">Ir</button>
+      <span id="at_res"></span>
       <span class="mut" style="margin-left:12px">Mapa:</span> <button class="mini" id="at_sat">Satélite</button> <button class="mini" id="at_ruas">Ruas</button></div>
     <div id="at_mapa" style="height:460px;border-radius:8px;margin-bottom:10px"></div>
     <div id="at_lista"></div>`;
@@ -936,15 +936,21 @@ function atIniciarMapa() {
   };
   atMapa.on("mouseup", terminar);
   document.addEventListener("mouseup", terminar);
-  const ir = () => {
+  // Yago 21/12: pesquisa por ENDEREÇO (geocodificador da Esri, o mesmo dono das imagens do mapa; só vai o texto digitado)
+  const marcar = (lat, lon, txt) => { atCamada.clearLayers(); atMapa.setView([lat, lon], 18); L.circleMarker([lat, lon], { radius: 6, color: "#3b82f6", fillOpacity: 0.9 }).bindTooltip(txt, { permanent: true }).addTo(atCamada); };
+  const ir = async () => {
     const t = $("at_busca").value.trim(); if (!t) return;
-    const m = t.match(/(-?\d{1,2}[.,]\d+)\s*[,; ]\s*(-?\d{1,3}[.,]\d+)/);
-    if (m) return atMapa.setView([+m[1].replace(",", "."), +m[2].replace(",", ".")], 18);
-    const s = t.toUpperCase();
-    const c = (S.brutos?.mapa?.clientes || []).find((x) => `${x.codigo} - ${x.nome}`.toUpperCase() === s) || (S.brutos?.mapa?.clientes || []).find((x) => String(x.codigo) === t || (x.nome || "").toUpperCase().includes(s));
-    if (!c) return alert("Não achei esse cliente entre os clientes de hoje. Você pode colar as coordenadas (lat, lon) ou navegar no mapa.");
-    atMapa.setView([c.lat, c.lon], 18);
-    L.circleMarker([c.lat, c.lon], { radius: 6, color: "#3b82f6", fillOpacity: 0.9 }).bindTooltip(`${c.codigo} - ${c.nome}`, { permanent: true }).addTo(atCamada);
+    const m = t.match(/^\s*(-?\d{1,2}[.,]\d+)\s*[,; ]\s*(-?\d{1,3}[.,]\d+)\s*$/);
+    if (m) return marcar(+m[1].replace(",", "."), +m[2].replace(",", "."), "ponto");
+    $("at_res").innerHTML = '<span class="mut">procurando…</span>';
+    try {
+      const u = "https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?f=json&maxLocations=6&countryCode=BRA&searchExtent=-44.95,-23.40,-40.90,-20.70&location=-43.35,-22.86&SingleLine=" + encodeURIComponent(t);
+      const cs = ((await (await fetch(u)).json()).candidates || []).filter((c) => c.score >= 70);
+      if (!cs.length) { $("at_res").innerHTML = '<span class="mut">Endereço não encontrado no estado do RJ. Tente com o bairro e a cidade.</span>'; return; }
+      marcar(cs[0].location.y, cs[0].location.x, cs[0].address);
+      $("at_res").innerHTML = cs.length > 1 ? '<span class="mut">Outros: </span>' + cs.slice(1).map((c, i) => `<button class="mini atRes" data-i="${i + 1}">${esc(c.address)}</button>`).join(" ") : "";
+      $("at_res").querySelectorAll(".atRes").forEach((b) => (b.onclick = () => { const c = cs[+b.dataset.i]; marcar(c.location.y, c.location.x, c.address); }));
+    } catch { $("at_res").innerHTML = '<span class="mut">Sem resposta da pesquisa de endereço. Tente de novo.</span>'; }
   };
   $("at_ir").onclick = ir;
 }
@@ -958,13 +964,8 @@ function renderAtencao() {
   if (atCirculos._k !== chaveDes) {
     for (const [k, c] of Object.entries(atCirculos)) if (k !== "_k") atMapa.removeLayer(c);
     atCirculos = { _k: chaveDes };
-    for (const [id, p] of Object.entries(pontos)) if (p) atCirculos[id] = L.circle([p.lat, p.lon], { radius: p.raio, color: "#e5484d", weight: 2, fillOpacity: 0.15 }).bindTooltip(`${p.nome} (${p.raio} m)`).addTo(atMapa);
-  }
-  const dl = $("at_clis");
-  if (dl && dl.dataset.n !== String(S.brutos?.mapa?.clientes?.length || 0)) {
-    const cl = S.brutos?.mapa?.clientes || [];
-    dl.innerHTML = [...new Map(cl.map((c) => [c.codigo, c])).values()].map((c) => `<option value="${esc(c.codigo + " - " + c.nome)}">`).join("");
-    dl.dataset.n = String(cl.length);
+    for (const [id, p] of Object.entries(pontos)) if (p) atCirculos[id] = L.circle([p.lat, p.lon], { radius: p.raio, color: "#e5484d", weight: 2, fillOpacity: 0.15 }).bindTooltip(`${p.nome} (${p.raio} m)`)
+      .bindPopup(`<b>${esc(p.nome)}</b><br>raio ${p.raio} m${p.por ? " · " + esc(p.por) : ""}<br><br>${LEITURA ? "" : `<button class="mini" data-acao="atApagar" data-id="${esc(id)}">🗑 Excluir este ponto</button>`}`).addTo(atMapa);
   }
   const lst = $("at_lista");
   if (["atNomes"].some((c) => document.activeElement?.classList.contains(c)) && lst.contains(document.activeElement)) return;
