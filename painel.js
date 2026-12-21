@@ -594,7 +594,7 @@ function fonteNoticias() {
   if (f.fonte === "compartilhado") {
     const h = f.recebidoEm ? new Date(f.recebidoEm).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : "?";
     const velho = f.recebidoEm && Date.now() - f.recebidoEm > 60 * 60000;
-    const diag = f.erroX || f.abasX ? ` <b style="color:var(--yel)">· X deste computador: ${esc(f.erroX || "?")}${f.tentouX ? " (tentou às " + new Date(f.tentouX).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) + ")" : ""}. Abas do X: ${f.abasX || 0} (anônimas: ${f.abasAnon || 0}). Permitido no anônimo: ${f.anonPermitido ? "sim" : "NÃO"}.</b>` : "";
+    const diag = f.erroX || f.abasX ? ` <b style="color:var(--yel)">· X deste computador: ${esc(f.erroX || "?")}${f.tentouX ? " (tentou às " + new Date(f.tentouX).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) + ")" : ""}. Abas do X: ${f.abasX || 0} (anônimas: ${f.abasAnon || 0}${f.abasDescartadas ? ", congeladas pelo Chrome: " + f.abasDescartadas : ""}). Permitido no anônimo: ${f.anonPermitido ? "sim" : "NÃO"}.</b>` : "";
     return `Recebidas de ${esc(f.recebidoDe || "outro computador")} (atualizadas às ${h})${velho ? ' <b style="color:var(--yel)">· sem atualizar há mais de 1 h: o computador logado no X está desligado ou deslogado?</b>' : "."}${diag}`;
   }
   if (f.erroX || f.abasX != null) return `<b style="color:var(--yel)">Não consegui ler o X: ${esc(f.erroX || "?")}. Abas do X abertas: ${f.abasX || 0} (anônimas: ${f.abasAnon || 0}). Permitido no anônimo: ${f.anonPermitido ? "sim" : "NÃO (chrome://extensions > Detalhes > Permitir no modo anônimo)"}.</b>`;

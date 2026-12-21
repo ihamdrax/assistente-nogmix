@@ -354,8 +354,9 @@ async function noticiasComCompartilhamento() {
   const { online = {}, noticiasPub = {} } = await chrome.storage.local.get(["online", "noticiasPub"]);
   let posts = null, erroX = null;
   // aba do X aberta (anônima ou não): tenta sempre. Sem aba e sem login: o modo oculto só tenta a cada 30 min.
-  const abasX = (await chrome.tabs.query({ url: ["https://x.com/*", "https://twitter.com/*"] })).filter((t) => !t.discarded);
+  const abasX = await chrome.tabs.query({ url: ["https://x.com/*", "https://twitter.com/*"] });
   noticiasPub.abasX = abasX.length; noticiasPub.abasAnon = abasX.filter((t) => t.incognito).length;
+  noticiasPub.abasDescartadas = abasX.filter((t) => t.discarded).length;
   noticiasPub.anonPermitido = await chrome.extension.isAllowedIncognitoAccess();
   if (abasX.length || !(noticiasPub.falhouX && Date.now() - noticiasPub.falhouX < 30 * 60000)) {
     noticiasPub.tentouX = Date.now();
@@ -449,11 +450,19 @@ async function lerNoticias() {
   const c = await cfg();
   const contas = c.contas.split(/[,\s]+/).map((x) => x.replace(/^@/, "")).filter(Boolean);
   // 1º: uma aba do x.com aberta (de preferência a anônima, onde você entrou no X)
-  const abas = (await chrome.tabs.query({ url: ["https://x.com/*", "https://twitter.com/*"] })).filter((t) => !t.discarded).sort((a, b) => b.incognito - a.incognito);
+  // A "Economia de memória" do Chrome descarta abas paradas (a aba anônima do X some para a extensão, Yago 21/12 13:50):
+  // aba descartada é recarregada no lugar (não abre aba nova) e esperamos ela carregar.
+  const abas = (await chrome.tabs.query({ url: ["https://x.com/*", "https://twitter.com/*"] })).sort((a, b) => b.incognito - a.incognito || a.discarded - b.discarded);
   let falhaAba = "";
-  for (const t of abas.slice(0, 2)) {
+  const comPrazo = (p, ms, msg) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(msg)), ms))]);
+  for (let t of abas.slice(0, 2)) {
     try {
-      const [res] = await chrome.scripting.executeScript({ target: { tabId: t.id }, func: LER_X_ABA, args: [contas] });
+      if (t.discarded || t.status !== "complete") {
+        if (t.discarded) await chrome.tabs.reload(t.id);
+        const fim = Date.now() + 25000;
+        while (Date.now() < fim) { await new Promise((r) => setTimeout(r, 1000)); t = await chrome.tabs.get(t.id); if (t.status === "complete" && !t.discarded) break; }
+      }
+      const [res] = await comPrazo(chrome.scripting.executeScript({ target: { tabId: t.id }, func: LER_X_ABA, args: [contas] }), 90000, "a aba do X não respondeu");
       const r = res?.result;
       if (r && r.erros.length < contas.length && r.posts.length) return r.posts;
       falhaAba = `a aba do X${t.incognito ? " anônima" : ""} não mostrou postagens (está logada?)${r?.erros?.length ? " · falhas: " + r.erros.slice(0, 3).join(", ") : ""}`;
