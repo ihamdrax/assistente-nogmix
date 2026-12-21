@@ -1049,16 +1049,16 @@ async function acaoAtencao(acao, b) {
 // Levantamento (Yago 21/12): "PLACA - notas que faltam", na ordem da lista. Só as letras da placa (DRE - 5);
 // se duas placas diferentes têm as mesmas letras, usa os números (RJL-0A12 e RJL-5H32 -> 0A12 - 1 / 5H32 - 6).
 function gerarLevantamento() {
-  const carros = S.entregas?.carros || [];
+  const notas = (c) => c.itens.filter((x) => !["feito", "confirmado", "finalizado", "perto"].includes(x.st)).reduce((n, x) => n + (x.c15s?.length || 1), 0);
+  const carros = (S.entregas?.carros || []).filter((c) => notas(c) > 0); // Yago: só os que ainda têm notas
   const real = (c) => c.placaReal || c.placa;
   const porLetras = {};
   for (const c of carros) { const p = real(c), l = p.slice(0, 3); (porLetras[l] = porLetras[l] || new Set()).add(p); }
-  const notas = (c) => c.itens.filter((x) => !["feito", "confirmado", "finalizado", "perto"].includes(x.st)).reduce((n, x) => n + (x.c15s?.length || 1), 0);
   const linhas = carros.map((c) => {
     const p = real(c), nome = porLetras[p.slice(0, 3)].size > 1 ? p.replace(/^[A-Z]{3}-?/, "") : p.slice(0, 3);
     return `${nome}${c.socorro ? " Socorro" : ""} - ${notas(c)}`;
   });
-  const txt = linhas.join("\n");
+  const txt = linhas.join("\n") || "Nenhuma nota faltando.";
   let pop = $("velPop");
   if (!pop) { pop = Object.assign(document.createElement("div"), { id: "velPop" }); document.body.appendChild(pop); }
   pop.innerHTML = `<div class="fundo" data-velfechar="1"></div><div class="caixa" style="width:min(380px,92vw)">
