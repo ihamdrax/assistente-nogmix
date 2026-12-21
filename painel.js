@@ -341,6 +341,8 @@ document.addEventListener("click", async (ev) => {
     await chrome.storage.local.set({ config });
     await chrome.runtime.sendMessage({ tipo: "reagendar" });
     $("c_msg").textContent = "Salvo.";
+  } else if (acao === "levantamento") {
+    gerarLevantamento();
   } else if (acao === "atualizarNoticias") {
     if (atualizandoNot) return;
     atualizandoNot = true; renderNoticias({ ...PADRAO, ...(S.config || {}) });
@@ -673,7 +675,7 @@ function renderEntregas() {
     let h = `<tr class="${terminou ? "fimEnt" : cls}" data-acao="abrirCarro" data-id="${esc(c.veicId)}" style="cursor:pointer"><td>${ab ? "▾" : "▸"} <b>${esc(c.placa)}</b></td>
       <td><b>${c.feitas}</b> de ${c.total}${c.provaveis ? ` <span class="mut">(${c.provaveis} confirmado${c.provaveis > 1 ? "s" : ""})</span>` : ""}</td>
       <td>${c.faltam ? `<b style="color:var(--yel)">${c.faltam}</b>` : "0"}</td>
-      <td>${(c.viagens || []).length > 1 ? c.viagens.map((v, i) => `${i + 1}ª ${hhmm(v[0])}${v[1] ? "–" + hhmm(v[1]) : ""}`).join("<br>") : hhmm(c.saida)}</td><td>${hhmm(c.primeira)}</td><td>${hhmm(c.ultima)}</td><td>${c.mediaMin != null ? durTxt(c.mediaMin) : "—"}</td><td>${sitEng}${aberto ? "" : sit}${histEng ? " " + histEng : ""}${c.semRastreador ? ' <span class="tag yel">sem rastreador</span>' : c.semHistorico ? ' <span class="tag yel">sem histórico</span>' : ""}${c.primSemSinal ? ' <span class="tag yel" title="Posições do SEC/Guardian">primário sem sinal · usando secundário</span>' : c.viaSec ? ' <span class="tag" title="Buracos do primário completados com o secundário">+ secundário</span>' : ""}</td><td>${colProb}</td><td>${colSoc}</td></tr>`;
+      <td>${(c.viagens || []).length > 1 ? c.viagens.map((v, i) => `${i + 1}ª ${hhmm(v[0])}${v[1] ? "–" + hhmm(v[1]) : ""}`).join("<br>") : hhmm(c.saida)}</td><td>${hhmm(c.primeira)}</td><td>${hhmm(c.ultima)}</td><td>${c.mediaMin != null ? durTxt(c.mediaMin) : "—"}</td><td>${sitEng}${aberto ? "" : sit}${histEng ? " " + histEng : ""}${c.semRastreador ? ' <span class="tag yel">sem rastreador</span>' : c.semHistorico ? ' <span class="tag yel">sem histórico</span>' : ""}${c.primSemSinal ? ' <span class="tag yel" title="Posições do SEC/Guardian">primário sem sinal · usando secundário</span>' : c.viaSec ? ' <span class="tag" title="Buracos do primário completados com o secundário">+ secundário</span>' : ""}</td><td>${colProb}</td><td>${colSoc}</td><td></td></tr>`;
     if (ab) {
       const bt = (acao, x, txt) => `<button class="mini" data-acao="${acao}" data-c15="${esc((x.c15s || [x.c15]).join(","))}">${txt}</button>`;
       const linhaCli = (x) => {
@@ -698,7 +700,7 @@ function renderEntregas() {
       const temMovidos = c.itens.some((x) => ["2saida", "problema", "socorro"].includes(x.trocaMotivo));
       const renomear = !LEITURA && temMovidos ? `<div style="margin:6px 0">Placa desta lista: <input class="entIn" id="rn_${esc(c.veicId)}" list="placasEnt" value="${esc(c.placaReal || c.placa)}" style="width:100px"> <button class="mini" data-acao="renomearPlaca" data-placa="${esc(c.placaReal || c.placa)}" data-soc="${c.socorro ? 1 : ""}" data-id="${esc(c.veicId)}">trocar</button> <span class="mut">(muda todos os clientes de 2ª saída / problema que estão nesta placa)</span></div>` : "";
       const grupos = c.rotas.length ? c.rotas : [{ rota: "", n: c.itens.length }];
-      h += `<tr><td colspan="10" style="padding:4px 4px 10px 28px">${renomear}${grupos.map((g) => {
+      h += `<tr><td colspan="11" style="padding:4px 4px 10px 28px">${renomear}${grupos.map((g) => {
         const its = c.itens.filter((x) => (x.rota || "") === g.rota);
         const cab = g.rota ? `<div style="margin:6px 0 4px"><b>Rota ${esc(g.rota)}</b> <span class="mut">(${its.length} clientes${g.trocadaDe && !its.some((x) => ["2saida", "problema", "socorro"].includes(x.trocaMotivo)) ? `, lançada em ${esc(g.trocadaDe)}` : ""})</span>
           ${LEITURA || its.every((x) => ["2saida", "problema", "socorro"].includes(x.trocaMotivo)) ? "" : ` · placa que fez a rota: <input class="entIn" id="tp_${esc(g.rota)}" list="placasEnt" value="${esc(c.placa)}" style="width:100px"> <button class="mini" data-acao="trocarPlaca" data-rota="${esc(g.rota)}">trocar</button>`}</div>` : "";
@@ -715,7 +717,7 @@ function renderEntregas() {
     </div>
     <p class="mut"><b>Feito</b> = o Unitrac registrou (o carro parou no raio do cliente), o carro parou a até 200 m, ou parou a até 400 m e depois saiu de lá, o carro já voltou para a base ou você clicou em <b>Confirmar</b>. O resto fica <b>não feito</b>. A dica ao lado (ex.: "carro parou a 300 m") ajuda a decidir. <b>2ª saída</b> e <b>Problema</b> passam o cliente para outra placa (pode ser fictícia, ex.: AAA-1111, e depois você troca pela certa).</p>
     <datalist id="placasEnt">${[...new Set((S.brutos?.mapa?.veiculos || []).filter((v) => !/SECUND/i.test(v.grupo || "")).map((v) => v.placa))].sort().map((p) => `<option value="${esc(p)}">`).join("")}</datalist>
-    <table><tr><th>Placa</th><th>Entregas</th><th>Faltam</th><th>Saiu da base</th><th>1ª entrega</th><th>Última</th><th>Tempo médio</th><th>Situação</th><th>Problema</th><th>Socorro</th></tr>
+    <table><tr><th>Placa</th><th>Entregas</th><th>Faltam</th><th>Saiu da base</th><th>1ª entrega</th><th>Última</th><th>Tempo médio</th><th>Situação</th><th>Problema</th><th>Socorro</th><th style="text-align:center"><button class="mini" data-acao="levantamento" title="Gerar levantamento (placa - notas que faltam)" style="font-size:15px;padding:2px 8px">📄</button></th></tr>
     ${e.carros.map(linhaCarro).join("")}</table>`;
 }
 
@@ -1042,4 +1044,30 @@ async function acaoAtencao(acao, b) {
     if (v.trim()) atencaoNomes[id] = { nomes: v.trim(), em: Date.now(), por: S.online?.nome || "" }; else delete atencaoNomes[id];
   }
   await chrome.storage.local.set({ atencaoNomes });
+}
+
+// Levantamento (Yago 21/12): "PLACA - notas que faltam", na ordem da lista. Só as letras da placa (DRE - 5);
+// se duas placas diferentes têm as mesmas letras, usa os números (RJL-0A12 e RJL-5H32 -> 0A12 - 1 / 5H32 - 6).
+function gerarLevantamento() {
+  const carros = S.entregas?.carros || [];
+  const real = (c) => c.placaReal || c.placa;
+  const porLetras = {};
+  for (const c of carros) { const p = real(c), l = p.slice(0, 3); (porLetras[l] = porLetras[l] || new Set()).add(p); }
+  const notas = (c) => c.itens.filter((x) => !["feito", "confirmado", "finalizado", "perto"].includes(x.st)).reduce((n, x) => n + (x.c15s?.length || 1), 0);
+  const linhas = carros.map((c) => {
+    const p = real(c), nome = porLetras[p.slice(0, 3)].size > 1 ? p.replace(/^[A-Z]{3}-?/, "") : p.slice(0, 3);
+    return `${nome}${c.socorro ? " Socorro" : ""} - ${notas(c)}`;
+  });
+  const txt = linhas.join("\n");
+  let pop = $("velPop");
+  if (!pop) { pop = Object.assign(document.createElement("div"), { id: "velPop" }); document.body.appendChild(pop); }
+  pop.innerHTML = `<div class="fundo" data-velfechar="1"></div><div class="caixa" style="width:min(380px,92vw)">
+    <div class="topo" style="display:flex;align-items:center;gap:8px"><b>Levantamento ${new Date().toTimeString().slice(0, 5)}</b>
+      <button class="mini" id="lev_copiar" style="margin-left:auto">Copiar</button><button class="mini" data-velfechar="1">Fechar</button></div>
+    <textarea id="lev_txt" readonly style="width:100%;height:${Math.min(520, 22 * linhas.length + 20)}px;margin-top:10px;font:14px monospace;background:var(--bg);color:var(--txt);border:1px solid #333;border-radius:6px;padding:8px">${esc(txt)}</textarea>
+    <div class="mut" id="lev_msg"></div></div>`;
+  pop.classList.add("on");
+  const copiar = async () => { try { await navigator.clipboard.writeText(txt); $("lev_msg").textContent = "Copiado. É só colar (Ctrl+V)."; } catch { $("lev_txt").select(); $("lev_msg").textContent = "Selecionado: aperte Ctrl+C."; } };
+  $("lev_copiar").onclick = copiar;
+  copiar();
 }
