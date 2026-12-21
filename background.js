@@ -352,9 +352,12 @@ async function documentoOculto() {
 async function noticiasComCompartilhamento() {
   const { online = {}, noticiasPub = {} } = await chrome.storage.local.get(["online", "noticiasPub"]);
   let posts = null, erroX = null;
-  // sem login no X não adianta tentar toda hora: tenta de novo a cada 30 min
-  if (!(noticiasPub.falhouX && Date.now() - noticiasPub.falhouX < 30 * 60000)) {
-    try { posts = await lerNoticias(); noticiasPub.falhouX = 0; } catch (e) { erroX = e; noticiasPub.falhouX = Date.now(); }
+  // aba do X aberta (anônima ou não): tenta sempre. Sem aba e sem login: o modo oculto só tenta a cada 30 min.
+  const abasX = (await chrome.tabs.query({ url: ["https://x.com/*", "https://twitter.com/*"] })).filter((t) => !t.discarded);
+  noticiasPub.abasX = abasX.length; noticiasPub.abasAnon = abasX.filter((t) => t.incognito).length;
+  noticiasPub.anonPermitido = await chrome.extension.isAllowedIncognitoAccess();
+  if (abasX.length || !(noticiasPub.falhouX && Date.now() - noticiasPub.falhouX < 30 * 60000)) {
+    try { posts = await lerNoticias(); noticiasPub.falhouX = 0; noticiasPub.erroX = ""; } catch (e) { erroX = e; noticiasPub.falhouX = Date.now(); noticiasPub.erroX = String(e.message || e); }
   }
   if (posts?.length) {
     const ids = posts.map((p) => p.id).sort().join(",");
@@ -374,6 +377,7 @@ async function noticiasComCompartilhamento() {
       return d.posts;
     }
   }
+  noticiasPub.fonte = "";
   await chrome.storage.local.set({ noticiasPub });
   throw erroX || new Error("Sem notícias: entre no X neste Chrome, ou coloque a senha do Compartilhamento online para receber do computador logado no X");
 }
@@ -441,18 +445,20 @@ async function lerNoticias() {
   const c = await cfg();
   const contas = c.contas.split(/[,\s]+/).map((x) => x.replace(/^@/, "")).filter(Boolean);
   // 1º: uma aba do x.com aberta (de preferência a anônima, onde você entrou no X)
-  const abas = (await chrome.tabs.query({ url: "https://x.com/*" })).filter((t) => !t.discarded).sort((a, b) => b.incognito - a.incognito);
+  const abas = (await chrome.tabs.query({ url: ["https://x.com/*", "https://twitter.com/*"] })).filter((t) => !t.discarded).sort((a, b) => b.incognito - a.incognito);
+  let falhaAba = "";
   for (const t of abas.slice(0, 2)) {
     try {
       const [res] = await chrome.scripting.executeScript({ target: { tabId: t.id }, func: LER_X_ABA, args: [contas] });
       const r = res?.result;
       if (r && r.erros.length < contas.length && r.posts.length) return r.posts;
-    } catch {}
+      falhaAba = `a aba do X${t.incognito ? " anônima" : ""} não mostrou postagens (está logada?)`;
+    } catch (e) { falhaAba = "não consegui ler a aba do X: " + (e.message || e); }
   }
   await documentoOculto();
   const r = await chrome.runtime.sendMessage({ tipo: "lerX", contas });
   if (!r) throw new Error("não consegui ler o X");
-  if (r.erros.length === contas.length) throw new Error("X sem postagens: confira se está logado no X neste Chrome");
+  if (r.erros.length === contas.length) throw new Error(falhaAba || "X sem postagens: deixe uma aba do X aberta e logada (pode ser na janela anônima, com a extensão permitida no modo anônimo)");
   return r.posts;
 }
 

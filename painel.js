@@ -590,6 +590,7 @@ function fonteNoticias() {
     const velho = f.recebidoEm && Date.now() - f.recebidoEm > 60 * 60000;
     return `Recebidas de ${esc(f.recebidoDe || "outro computador")} (atualizadas às ${h})${velho ? ' <b style="color:var(--yel)">· sem atualizar há mais de 1 h: o computador logado no X está desligado ou deslogado?</b>' : "."}`;
   }
+  if (f.erroX || f.abasX != null) return `<b style="color:var(--yel)">Não consegui ler o X: ${esc(f.erroX || "?")}. Abas do X abertas: ${f.abasX || 0} (anônimas: ${f.abasAnon || 0}). Permitido no anônimo: ${f.anonPermitido ? "sim" : "NÃO (chrome://extensions > Detalhes > Permitir no modo anônimo)"}.</b>`;
   return "";
 }
 function renderNoticias(cfg) {
