@@ -228,7 +228,7 @@ export function montarEntregas(mapa0, posicoes, extras = {}, agora = new Date())
         noLocal: !!(seg && seg.ultimo), min: seg ? Math.round(((seg.ultimo ? agora.getTime() : seg.fim) - cheg) / 60000) : null, dist: d, real: real ? +real : null };
     });
     // Yago 21/12 (RJL-0A12): carro que fez a região da rota e foi embora para longe (sem voltar à base) = rota finalizada.
-    // Regra: já fez pelo menos 1 cliente, posição recente, e nos últimos 30 min ficou sempre a 5+ km de qualquer cliente
+    // Regra: já fez pelo menos 1 cliente, posição recente, e nos últimos 40 min ficou sempre a 5+ km de qualquer cliente
     // que falta (agora 8+ km) sem estar se aproximando deles (quem vai para outro grupo de clientes chega mais perto).
     let fimLonge = null;
     if (!terminou && pts.length && !(enguicos[`${dia0}|${placaR}`] || []).some((x) => !x.fim)) {
@@ -237,9 +237,12 @@ export function montarEntregas(mapa0, posicoes, extras = {}, agora = new Date())
       const ult = pts[pts.length - 1], tUlt = dia0 + ult[0] * 1000;
       if (falta.length && fez && agora.getTime() - tUlt <= 45 * 60000) {
         const dF = (p) => Math.min(...falta.map((x) => dist(x.lat, x.lon, p[1], p[2])));
-        const ult30 = pts.filter((p) => p[0] >= ult[0] - 30 * 60);
+        // Yago 21/12 (KZA-9D20): fez os clientes longe (Seropédica) e volta para os que faltam (S. J. de Meriti) = NÃO terminou.
+        // Por isso também precisa estar longe de TODOS os clientes do carro (inclusive os já feitos) nos últimos 40 min.
+        const dT = (p) => Math.min(...itens0.map((x) => dist(x.lat, x.lon, p[1], p[2])));
+        const ult30 = pts.filter((p) => p[0] >= ult[0] - 40 * 60);
         const p0 = ult30[0];
-        if (ult30.length >= 3 && ult[0] - p0[0] >= 20 * 60 && dF(ult) > 8000 && ult30.every((p) => dF(p) > 5000) && dF(ult) >= dF(p0) - 500) {
+        if (ult30.length >= 3 && ult[0] - p0[0] >= 30 * 60 && dF(ult) > 8000 && ult30.every((p) => dF(p) > 5000 && dT(p) > 3000) && dF(ult) >= dF(p0) - 500) {
           fimLonge = tUlt;
           for (const x of itens0) if (x.st === "naofeito" && !(((extras.trocas || {})[chaveCli(dia0, x.c15)]?.motivo === "2saida" || x.trocaMotivo === "2saida") && viagens.length < 2)) { x.st = "finalizado"; x.fimLonge = true; }
         }
