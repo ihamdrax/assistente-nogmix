@@ -66,6 +66,7 @@ chrome.runtime.onMessage.addListener((m, _s, responder) => {
   if (m?.tipo === "checarConflito") { checarConflito(m.chaves || []).then((c) => responder({ ok: true, conflitos: c })).catch((e) => responder({ ok: false, erro: String(e.message || e) })); return true; }
   if (m?.tipo === "syncAgora") { syncar().then(() => responder(true)); return true; }
   if (m?.tipo === "reagendar") { agendar().then(() => responder(true)); return true; }
+  if (m?.tipo === "atualizarNotas") { lerNotasPrioritarias().then(() => responder(true), () => responder(false)); return true; }
   if (m?.tipo === "atualizarNoticias") { coletar("noticias").then(() => responder(true)); return true; }
   if (m?.tipo === "atualizarMapa") { Promise.allSettled([coletar("veiculos"), coletar("mapa")]).then(() => responder(true)); return true; }
   if (m?.tipo === "coletarAgora") { Promise.allSettled([coletar("veiculos"), coletar("historico"), coletar("noticias"), coletar("mapa")]).then(() => responder(true)); return true; }
@@ -164,6 +165,9 @@ async function coletar(nome) {
       try { await infoClientes(mapa); } catch (e) { await registrarErro("entregas", String(e.message || e)); }
       await salvar({ mapa }, ["mapa"]);
       try { await atualizarEntregas(mapa); } catch (e) { await registrarErro("entregas", String(e.message || e)); }
+      lerNotasPrioritarias(true).catch(() => {}); // a cada leitura do mapa (10 min), se houver aba do IntegraNog
+    } else if (nome === "notas") {
+      await lerNotasPrioritarias();
     } else if (nome === "noticias") {
       await salvar({ posts: await noticiasComCompartilhamento() }, ["noticias"]);
     }
@@ -769,3 +773,82 @@ let recalcT = null;
 chrome.storage.onChanged.addListener((m) => {
   if (["trocasPlaca", "statusCli", "cliAprendidos", "enguicos", "pontosAtencao"].some((k) => k in m)) { clearTimeout(recalcT); recalcT = setTimeout(() => recalcularEntregas().catch(() => {}), 300); }
 });
+
+// ---------------- Notas: "Paradas prioritárias" do IntegraNog (Yago 22/12) ----------------
+// O IntegraNog não deixa ser aberto em quadro escondido, então a leitura é feita numa aba do IntegraNog já aberta
+// (Monitoramento > Hoje, ou Histórico do dia), com o seu login. Só lê a página: não clica e não grava nada lá.
+function LER_INTEGRANOG() {
+  const main = document.querySelector("main");
+  if (!main) return { erro: "a página do IntegraNog ainda não carregou" };
+  const t = (main.innerText || "").replace(/[\u00a0\u202f]/g, " ");
+  const dataInp = main.querySelector('input[type="date"]')?.value || "";
+  if (/ainda não importado/i.test(t)) return { semRomaneio: true, data: dataInp, notas: [] };
+  const i0 = t.indexOf("Agrupadas por carro");
+  if (i0 < 0) return { erro: "não achei as Paradas prioritárias nesta página (abra Monitoramento > Hoje)", data: dataInp };
+  let i1 = t.indexOf("\nCarros do dia", i0); if (i1 < 0) i1 = t.length;
+  const L = t.slice(i0, i1).split("\n").map((x) => x.trim()).filter(Boolean);
+  const radioTodas = [...main.querySelectorAll('[role="radio"]')].find((b) => /^Todas/.test((b.innerText || "").trim()));
+  const filtro = radioTodas && radioTodas.getAttribute("aria-checked") === "false" ? "a página está filtrada (Pendentes/Entregues): clique em Todas no IntegraNog para ver tudo" : "";
+  const cheg = [...main.querySelectorAll('input[aria-label="Chegada"]')].map((x) => x.value || "");
+  const said = [...main.querySelectorAll('input[aria-label="Saída"]')].map((x) => x.value || "");
+  const valor = (v) => Number(v.replace(/\./g, "").replace(",", "."));
+  const notas = [];
+  let placa = "", carga = "", alertaCarro = "";
+  for (let i = 0; i < L.length; i++) {
+    const l = L[i];
+    if (/^[A-Z]{3}\d[A-Z0-9]\d{2}$/.test(l)) { placa = l; carga = ""; alertaCarro = ""; continue; }
+    const mc = l.match(/^carga (\S+)/); if (mc) { carga = mc[1]; continue; }
+    if (/^parada acima/i.test(l)) { alertaCarro = l; continue; }
+    const mn = l.match(/^(\S+) · (\d+) notas? · R\$ ([\d.,]+)$/);
+    if (!mn) continue;
+    const n = { placa, carga, cliente: L[i - 1] || "", codigo: mn[1], qtd: +mn[2], valor: valor(mn[3]), endereco: "", tempo: "", status: "", alerta: alertaCarro };
+    let j = i + 1;
+    if (L[j] && L[j] !== "Chegada") n.endereco = L[j++];
+    while (j < L.length && L[j] !== "Tempo") j++;
+    j++;
+    const resto = [];
+    while (j < L.length && !/^[A-Z]{3}\d[A-Z0-9]\d{2}$/.test(L[j]) && !/ · \d+ notas? · R\$/.test(L[j + 1] || "")) resto.push(L[j++]);
+    n.tempo = resto.find((x) => /^\d+h\d*$|^\d+ ?min$/.test(x)) || "";
+    n.status = resto.filter((x) => x !== n.tempo).pop() || "";
+    const k = notas.length; n.chegada = cheg[k] || ""; n.saida = said[k] || "";
+    notas.push(n);
+  }
+  return { notas, data: dataInp, filtro };
+}
+
+async function lerNotasPrioritarias(silencioso = false) {
+  const hoje = new Date(), diaISO = `${hoje.getFullYear()}-${String(hoje.getMonth() + 1).padStart(2, "0")}-${String(hoje.getDate()).padStart(2, "0")}`;
+  const abas = (await chrome.tabs.query({ url: ["https://www.integranog.com.br/*", "https://integranog.com.br/*"] }))
+    .map((t) => ({ t, nota: /\/monitoramento\/hoje/.test(t.url) ? 0 : /\/monitoramento\/historico/.test(t.url) ? 1 : 2 }))
+    .filter((x) => x.nota < 2).sort((a, b) => a.nota - b.nota || a.t.discarded - b.t.discarded);
+  const { notasPrio = {} } = await chrome.storage.local.get("notasPrio");
+  const guardar = async (x) => chrome.storage.local.set({ notasPrio: { ...notasPrio, ...x, tentouEm: Date.now() } });
+  if (!abas.length) {
+    if (!silencioso) await guardar({ erro: "Abra o IntegraNog numa aba deste Chrome em Monitoramento > Hoje (pode deixar a janela minimizada) e clique em Atualizar." });
+    return;
+  }
+  let ultimoErro = "";
+  for (let { t } of abas.slice(0, 2)) {
+    try {
+      if (t.discarded) await chrome.tabs.reload(t.id);
+      const fim = Date.now() + 25000;
+      let r = null;
+      while (Date.now() < fim) {
+        t = await chrome.tabs.get(t.id);
+        if (t.status === "complete" && !t.discarded) {
+          const [res] = await chrome.scripting.executeScript({ target: { tabId: t.id }, func: LER_INTEGRANOG });
+          r = res?.result;
+          if (r && !(r.erro && /ainda não carregou|não achei/.test(r.erro) && Date.now() < fim - 2000)) break;
+        }
+        await new Promise((ok) => setTimeout(ok, 1500));
+      }
+      if (!r) { ultimoErro = "o IntegraNog não respondeu"; continue; }
+      const dia = r.data || (/\/monitoramento\/hoje/.test(t.url) ? diaISO : "");
+      if (r.erro) { ultimoErro = r.erro; continue; }
+      if (dia && dia !== diaISO) { ultimoErro = `a aba do IntegraNog está no dia ${dia.split("-").reverse().join("/")}: volte para hoje`; continue; }
+      await chrome.storage.local.set({ notasPrio: { dia: diaISO, lidoEm: Date.now(), tentouEm: Date.now(), notas: r.notas || [], semRomaneio: !!r.semRomaneio, filtro: r.filtro || "", erro: "" } });
+      return;
+    } catch (e) { ultimoErro = String(e.message || e); }
+  }
+  await guardar({ erro: "Não consegui ler o IntegraNog: " + ultimoErro });
+}

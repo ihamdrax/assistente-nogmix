@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Assistente NOGMIX",
-  "version": "1.50",
+  "version": "1.51",
   "description": "Lê o Unitrac e o X e resume alertas, áreas de perigo, veículos sem sinal e notícias.",
   "permissions": [
     "alarms",
@@ -19,7 +19,9 @@
     "https://router.project-osrm.org/*",
     "https://www.google.com/*",
     "https://raw.githubusercontent.com/*",
-    "https://api.github.com/*"
+    "https://api.github.com/*",
+    "https://www.integranog.com.br/*",
+    "https://integranog.com.br/*"
   ],
   "background": {
     "service_worker": "background.js",

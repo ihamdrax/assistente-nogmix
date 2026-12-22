@@ -1,10 +1,10 @@
-import { PADRAO, montarEstado } from "./analise.js";
+import { PADRAO, montarEstado, placaBase } from "./analise.js";
 import { CERCAS } from "./cercas.js";
 import { aprender } from "./aprender.js";
 import { chaveTroca, chaveCli, fmtPlaca } from "./entregas.js";
 import { localDe } from "./geo.js";
 
-const ABAS = [["resumo", "Resumo"], ["perigo", "Áreas de perigo"], ["alertas", "Alertas do dia"], ["veiculos", "Veículos / Offline"], ["paradas", "Paradas"], ["desvios", "Desvios de rota"], ["entregas", "Entregas"], ["rastreadores", "Rastreadores"], ["atencao", "Pontos de atenção"], ["noticias", "Notícias"], ["config", "Configurações"]];
+const ABAS = [["resumo", "Resumo"], ["perigo", "Áreas de perigo"], ["alertas", "Alertas do dia"], ["veiculos", "Veículos / Offline"], ["paradas", "Paradas"], ["desvios", "Desvios de rota"], ["entregas", "Entregas"], ["notas", "Notas"], ["rastreadores", "Rastreadores"], ["atencao", "Pontos de atenção"], ["noticias", "Notícias"], ["config", "Configurações"]];
 let aba = localStorage.aba || "resumo";
 let LEITURA = false; // computador só de visualização (registros vêm do computador principal)
 let E = null, S = {}, COM = null; // COM = comunidades (grande: lido só quando muda)
@@ -16,7 +16,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 const $ = (id) => document.getElementById(id);
 
 async function carregar() {
-  S = await chrome.storage.local.get(["brutos", "erros", "coletas", "dispensados", "config", "rastros", "motivos", "aprendidos", "velocidades", "somenteLeitura", "mestre", "compartilhadoEm", "entregas", "trocasPlaca", "enguicos", "online", "onlineStatus", "rastReg", "pontosAtencao", "atencaoEventos", "atencaoNomes", "noticiasPub"]);
+  S = await chrome.storage.local.get(["brutos", "erros", "coletas", "dispensados", "config", "rastros", "motivos", "aprendidos", "velocidades", "somenteLeitura", "mestre", "compartilhadoEm", "entregas", "trocasPlaca", "enguicos", "online", "onlineStatus", "rastReg", "pontosAtencao", "atencaoEventos", "atencaoNomes", "noticiasPub", "notasPrio"]);
   LEITURA = !!S.somenteLeitura && !S.mestre;
   const cfg = { ...PADRAO, ...(S.config || {}) };
   if (!COM || COM.em !== (await chrome.storage.local.get("comunidadesEm")).comunidadesEm) {
@@ -84,6 +84,7 @@ function render(cfg) {
   renderDesvios();
   renderEntregas();
   renderRastreadores();
+  renderNotas();
   try { renderAtencao(); } catch (e) { console.error(e); }
   const diag = $("diag") || Object.assign(document.createElement("div"), { id: "diag", className: "mut" });
   if (!diag.isConnected) { diag.style.marginTop = "24px"; $("config").appendChild(diag); }
@@ -343,6 +344,10 @@ document.addEventListener("click", async (ev) => {
     $("c_msg").textContent = "Salvo.";
   } else if (acao === "levantamento") {
     gerarLevantamento();
+  } else if (acao === "atualizarNotas") {
+    if (atualizandoNotas) return;
+    atualizandoNotas = true; renderNotas();
+    try { await chrome.runtime.sendMessage({ tipo: "atualizarNotas" }); } finally { atualizandoNotas = false; await carregar(); }
   } else if (acao === "atualizarNoticias") {
     if (atualizandoNot) return;
     atualizandoNot = true; renderNoticias({ ...PADRAO, ...(S.config || {}) });
@@ -841,6 +846,37 @@ document.addEventListener("keydown", (ev) => {
 
 // ---------------- RASTREADORES ----------------
 const TIPOS_RAST = { semsinal: ["red", "Sem sinal 30+ min"], semrast: ["red", "Sem rastreador"], tensao: ["yel", "Variação elétrica"], bloqueio: ["red", "Bloqueio Guardian"], semsec: ["", "Sem secundário"], outro: ["", "Outro"] };
+// ---------------- Notas (Yago 22/12): Paradas prioritárias do IntegraNog, da nota mais alta para a mais baixa ----------------
+let atualizandoNotas = false;
+const brl = (v) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+function renderNotas() {
+  const el = $("notas"); if (!el) return;
+  const N = S.notasPrio || {}, hoje = new Date();
+  const diaISO = `${hoje.getFullYear()}-${String(hoje.getMonth() + 1).padStart(2, "0")}-${String(hoje.getDate()).padStart(2, "0")}`;
+  const doDia = N.dia === diaISO;
+  const notas = doDia ? [...(N.notas || [])].sort((a, b) => b.valor - a.valor) : [];
+  const hh = (t) => t ? new Date(t).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : "";
+  const botao = `<button class="mini" data-acao="atualizarNotas" ${atualizandoNotas ? "disabled" : ""}>${atualizandoNotas ? "Atualizando…" : "🔄 Atualizar"}</button>`;
+  const info = [doDia && N.lidoEm ? `Lido do IntegraNog às ${hh(N.lidoEm)}.` : "", "Paradas prioritárias do dia (IntegraNog > Monitoramento > Hoje). Atualiza sozinho a cada 10 min se houver uma aba do IntegraNog aberta."].filter(Boolean).join(" ");
+  const avisos = [N.erro && (!N.lidoEm || (N.tentouEm || 0) > N.lidoEm) ? `⚠️ ${esc(N.erro)}` : "", doDia && N.filtro ? `⚠️ ${esc(N.filtro)}` : ""].filter(Boolean);
+  const total = notas.reduce((s, n) => s + n.valor, 0), pend = notas.filter((n) => !/entregue/i.test(n.status)).length;
+  const corSt = (st) => /entregue/i.test(st) ? "grn" : /pendente/i.test(st) || !st ? "yel" : "red";
+  const chave = JSON.stringify([atualizandoNotas, N.lidoEm, N.tentouEm, N.erro, N.filtro, notas]);
+  if (el.dataset.chave === chave) return;
+  el.dataset.chave = chave;
+  el.innerHTML = `<div class="filtros">${botao} <span class="mut">${info}</span></div>
+    ${avisos.length ? `<div class="aviso">${avisos.join("<br>")}</div>` : ""}
+    ${!doDia || (N.semRomaneio && !notas.length) ? `<div class="vazio">${doDia && N.semRomaneio ? "O romaneio de hoje ainda não foi importado no IntegraNog. Quando for, clique em Atualizar." : "Ainda sem notas de hoje. Deixe o IntegraNog aberto em Monitoramento > Hoje e clique em Atualizar."}</div>`
+      : !notas.length ? '<div class="vazio">Nenhuma parada prioritária hoje.</div>'
+      : `<div class="cards"><div class="card"><b>${notas.length}</b><span>paradas prioritárias</span></div><div class="card"><b>${brl(total)}</b><span>valor total</span></div><div class="card ${pend ? "yel" : "grn"}"><b>${pend}</b><span>ainda não entregues</span></div></div>
+      <table><tr><th>#</th><th>Valor</th><th>Placa</th><th>Cliente</th><th>Notas</th><th>Situação</th><th>Chegada / saída</th><th>Endereço</th></tr>
+      ${notas.map((n, i) => `<tr><td>${i + 1}</td><td><b>${brl(n.valor)}</b></td><td><b>${esc(placaBase(n.placa))}</b>${n.carga ? `<div class="mut">carga ${esc(n.carga)}</div>` : ""}</td>
+        <td>${esc(n.codigo)} - ${esc(n.cliente)}</td><td>${n.qtd}</td>
+        <td><span class="tag ${corSt(n.status)}">${esc(n.status || "—")}</span>${n.alerta ? ` <span class="tag red">${esc(n.alerta)}</span>` : ""}</td>
+        <td>${n.chegada || n.saida ? `${esc(n.chegada || "--:--")} → ${esc(n.saida || "--:--")}${n.tempo ? ` (${esc(n.tempo)})` : ""}` : "—"}</td>
+        <td class="mut">${esc(n.endereco)}</td></tr>`).join("")}</table>`}`;
+}
+
 function renderRastreadores() {
   const el = $("rastreadores"); if (!el || !E) return;
   if (["motivo", "entIn"].some((c) => document.activeElement?.classList.contains(c)) && el.contains(document.activeElement)) return;
