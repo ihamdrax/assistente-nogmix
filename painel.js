@@ -4,7 +4,8 @@ import { aprender } from "./aprender.js";
 import { chaveTroca, chaveCli, fmtPlaca } from "./entregas.js";
 import { localDe } from "./geo.js";
 
-const ABAS = [["resumo", "Resumo"], ["perigo", "Áreas de perigo"], ["alertas", "Alertas do dia"], ["veiculos", "Veículos / Offline"], ["paradas", "Paradas"], ["desvios", "Desvios de rota"], ["entregas", "Entregas"], ["notas", "Notas"], ["rastreadores", "Rastreadores"], ["atencao", "Pontos de atenção"], ["noticias", "Notícias"], ["config", "Configurações"]];
+// Yago 22/12: abas em caixas com ícone, numa linha só; Configurações fica isolada (⚙️ no topo, ao lado de "Atualizado")
+const ABAS = [["resumo", "Resumo", "📊"], ["perigo", "Áreas de perigo", "⛔"], ["alertas", "Alertas do dia", "🔔"], ["veiculos", "Veículos", "🚚"], ["paradas", "Paradas", "⏸️"], ["desvios", "Desvios de rota", "🔀"], ["entregas", "Entregas", "📦"], ["notas", "Notas realizadas", "🧾"], ["rastreadores", "Rastreadores", "📡"], ["atencao", "Mapa", "🗺️"], ["noticias", "Notícias", "📰"]];
 let aba = localStorage.aba || "resumo";
 let LEITURA = false; // computador só de visualização (registros vêm do computador principal)
 let E = null, S = {}, COM = null; // COM = comunidades (grande: lido só quando muda)
@@ -30,7 +31,8 @@ async function carregar() {
 function nav() {
   const r = E?.resumo || {};
   const n = { perigo: r.perigoAbertos, noticias: E ? E.noticias.filter((x) => !x.dispensado && !vistas.has(x.id)).length : 0, veiculos: r.offlinePrimarios, paradas: E ? E.paradas.filter((x) => x.ativa && !x.dispensado).length : 0, desvios: E ? (E.desvios || []).filter((x) => !x.dispensado).length : 0, rastreadores: E ? (E.rastreadores || []).filter((x) => !x.dispensado).length + Object.keys(S.rastReg || {}).length : 0, atencao: S ? atSemNome() : 0 };
-  $("nav").innerHTML = ABAS.map(([id, t]) => `<button data-aba="${id}" class="${id === aba ? "on" : ""}">${t}${n[id] ? `<span class="badge">${n[id]}</span>` : ""}</button>`).join("");
+  $("nav").innerHTML = ABAS.map(([id, t, ic]) => `<button data-aba="${id}" class="${id === aba ? "on" : ""}"><span class="ic">${ic}</span>${t}${n[id] ? `<span class="badge">${n[id]}</span>` : ""}</button>`).join("");
+  $("btConfig")?.classList.toggle("on", aba === "config");
   document.querySelectorAll(".aba").forEach((s) => s.classList.toggle("on", s.id === aba));
 }
 
