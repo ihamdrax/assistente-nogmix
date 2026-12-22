@@ -98,10 +98,18 @@ export function juntarFontes(prim, secs) {
   if (!secs?.length) return { pts: prim, usouSec };
   const extra = [];
   for (const sec of secs) for (const p of sec) {
-    // tem posição do primário a até 5 min? então o primário cobre esse momento
-    let lo = 0, hi = prim.length - 1, perto = false;
-    while (lo <= hi) { const m = (lo + hi) >> 1; if (Math.abs(prim[m][0] - p[0]) <= 300) { perto = true; break; } if (prim[m][0] < p[0]) lo = m + 1; else hi = m - 1; }
-    if (!perto) extra.push(p);
+    // primário mais perto antes e depois deste ponto do secundário
+    let lo = 0, hi = prim.length - 1, k = prim.length;
+    while (lo <= hi) { const m = (lo + hi) >> 1; if (prim[m][0] >= p[0]) { k = m; hi = m - 1; } else lo = m + 1; }
+    const antes = prim[k - 1], depois = prim[k];
+    // Yago 22/12 (GVI-5E81 em Nova Friburgo): de ignição desligada o primário manda posição só a cada 10 min.
+    // Só completa com o secundário quando o primário ficou mais de 15 min sem posição e não estava parado no mesmo lugar
+    // (o GPS do secundário fica a dezenas de metros do primário e "quebrava" a parada no cliente: 91 min viravam 35).
+    if (antes && Math.abs(p[0] - antes[0]) <= 300) continue;
+    if (depois && Math.abs(depois[0] - p[0]) <= 300) continue;
+    if (antes && depois && depois[0] - antes[0] <= 15 * 60) continue;
+    if (antes && depois && dist(antes[1], antes[2], depois[1], depois[2]) < LIM.paradoRaio) continue;
+    extra.push(p);
   }
   if (!extra.length) return { pts: prim, usouSec };
   usouSec = true;
@@ -126,7 +134,17 @@ export function periodosParados(pts, dia0, minimo = LIM.paradoMin) {
     }
     i = j + 1;
   }
-  return out;
+  // Yago 22/12 (GVI-5E81, 08:40-10:10 em Nova Friburgo virou 35 min): o raio é medido do 1º ponto, que muitas vezes ainda é
+  // o carro chegando; o GPS "anda" uns metros e a parada se partia em duas. Junta paradas seguidas no mesmo lugar.
+  const junto = [];
+  for (const s of out) {
+    const a = junto[junto.length - 1];
+    if (a && s.ini - a.fim <= 5 * 60000 && dist(a.lat, a.lon, s.lat, s.lon) < LIM.paradoRaio) {
+      const wa = a.min || 1, ws = s.min || 1;
+      Object.assign(a, { fim: s.fim, min: Math.round((s.fim - a.ini) / 60000), lat: (a.lat * wa + s.lat * ws) / (wa + ws), lon: (a.lon * wa + s.lon * ws) / (wa + ws), ultimo: s.ultimo });
+    } else junto.push({ ...s });
+  }
+  return junto;
 }
 
 const hm = (t) => (t ? new Date(t).toTimeString().slice(0, 5) : "");
