@@ -893,11 +893,19 @@ function renderNotas() {
     ${!doDia || (N.semRomaneio && !notas.length) ? `<div class="vazio">${doDia && N.semRomaneio ? "O romaneio de hoje ainda não foi importado no IntegraNog. Quando for, clique em Atualizar." : "Ainda sem notas de hoje. Deixe o IntegraNog aberto em Monitoramento > Hoje e clique em Atualizar."}</div>`
       : !notas.length ? '<div class="vazio">Nenhuma parada prioritária hoje.</div>'
       : `<div class="cards"><div class="card"><b>${notas.length}</b><span>paradas prioritárias</span></div><div class="card"><b>${brl(total)}</b><span>valor total</span></div><div class="card ${pend ? "yel" : "grn"}"><b>${pend}</b><span>ainda não feitas</span></div></div>
-      <table><tr><th>#</th><th>Valor</th><th>Placa</th><th>Cliente</th><th>Situação</th><th>Chegada</th><th>Saída</th></tr>
+      <table><tr><th>#</th><th>Valor</th><th>Placa</th><th>Cliente</th><th>Situação</th><th>Chegada</th><th>Saída</th><th>Tempo</th></tr>
       ${notas.map((n, i) => `<tr><td>${i + 1}</td><td><b>${brl(n.valor)}</b></td><td><b>${esc(placaBase(n.placa))}</b>${n.placaEnt ? `<div class="mut">feita por ${esc(n.placaEnt)}</div>` : ""}</td>
         <td>${esc(n.codigo)} - ${esc(n.cliente)}<div class="mut">${esc(enderecoCurto(n.endereco))}</div></td>
         <td><span class="tag ${n.cor}">${esc(n.txt)}</span>${n.alerta ? ` <span class="tag red">${esc(n.alerta)}</span>` : ""}</td>
-        <td>${inp(n, "chegada")}</td><td>${inp(n, "saida")}</td></tr>`).join("")}</table>`}`;
+        <td>${inp(n, "chegada")}</td><td>${inp(n, "saida")}</td><td>${tempoNota(n.chegada, n.saida)}</td></tr>`).join("")}</table>`}`;
+}
+// Yago 22/12: quanto tempo levou no cliente (saída − chegada), não editável
+function tempoNota(a, b) {
+  const m = (x) => { const r = /^(\d{1,2}):(\d{2})$/.exec(x || ""); return r ? +r[1] * 60 + +r[2] : null; };
+  const ini = m(a), fim = m(b);
+  if (ini == null || fim == null) return '<span class="mut">—</span>';
+  let d = fim - ini; if (d < 0) d += 1440;
+  return `<b>${d >= 60 ? Math.floor(d / 60) + "h" + String(d % 60).padStart(2, "0") : d + " min"}</b>`;
 }
 async function gravarNotaHora(input) {
   let v = input.value.trim().replace(/[^\d:]/g, "");
