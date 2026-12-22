@@ -31,7 +31,12 @@ async function carregar() {
 function nav() {
   const r = E?.resumo || {};
   const n = { perigo: r.perigoAbertos, noticias: E ? E.noticias.filter((x) => !x.dispensado && !vistas.has(x.id)).length : 0, veiculos: r.offlinePrimarios, paradas: E ? E.paradas.filter((x) => x.ativa && !x.dispensado).length : 0, desvios: E ? (E.desvios || []).filter((x) => !x.dispensado).length : 0, rastreadores: E ? (E.rastreadores || []).filter((x) => !x.dispensado).length + Object.keys(S.rastReg || {}).length : 0, atencao: S ? atSemNome() : 0 };
-  $("nav").innerHTML = ABAS.map(([id, t, ic]) => `<button data-aba="${id}" class="${id === aba ? "on" : ""}"><span class="ic">${ic}</span>${t}${n[id] ? `<span class="badge">${n[id]}</span>` : ""}</button>`).join("");
+  // Yago 22/12: Resumo, Áreas de perigo e Alertas do dia ao lado do título; Mapa à esquerda da ⚙️; o resto na barra de baixo
+  const bt = ([id, t, ic]) => `<button data-aba="${id}" class="${id === aba ? "on" : ""}"><span class="ic">${ic}</span>${t}${n[id] ? `<span class="badge">${n[id]}</span>` : ""}</button>`;
+  const TOPO = ["resumo", "perigo", "alertas"], DIREITA = ["atencao"];
+  $("navTopo").innerHTML = ABAS.filter((a) => TOPO.includes(a[0])).map(bt).join("");
+  $("navDir").innerHTML = ABAS.filter((a) => DIREITA.includes(a[0])).map(bt).join("");
+  $("nav").innerHTML = ABAS.filter((a) => !TOPO.includes(a[0]) && !DIREITA.includes(a[0])).map(bt).join("");
   $("btConfig")?.classList.toggle("on", aba === "config");
   document.querySelectorAll(".aba").forEach((s) => s.classList.toggle("on", s.id === aba));
 }
