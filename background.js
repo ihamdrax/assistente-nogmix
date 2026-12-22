@@ -10,8 +10,16 @@ import { lerHistorico, campoInfo, dataGps, montarEntregas, aplicarTrocas } from 
 import { detectarAtencao, juntarEventos, VIA_EXPRESSA } from "./atencao.js";
 
 
+// Yago 22/12: páginas de notícias que o @yagotrab segue no X, somadas à lista já salva (uma vez só)
+const CONTAS_NOVAS_22_12 = ["jornalextra", "jornaldestaqueb", "transitorj", "sbtrio", "DebateRJ", "FogoCruzadoRJ", "PCERJ", "PProcurados", "riodenojeiraofc", "Caosnorio1"];
 async function cfg() {
-  const { config } = await chrome.storage.local.get("config");
+  let { config } = await chrome.storage.local.get("config");
+  if (config?.contas != null && !config.contas2212) {
+    const ja = new Set(config.contas.split(/[,\s]+/).map((x) => x.replace(/^@/, "").toLowerCase()).filter(Boolean));
+    const add = CONTAS_NOVAS_22_12.filter((c) => !ja.has(c.toLowerCase()));
+    config = { ...config, contas: [config.contas.trim().replace(/,\s*$/, ""), ...add].filter(Boolean).join(", "), contas2212: true };
+    await chrome.storage.local.set({ config });
+  }
   return { ...PADRAO, ...(config || {}) };
 }
 

@@ -11,7 +11,7 @@ export const PADRAO = {
   falhasConhecidas: "EJR-8A50: TENSÃO, JAMMER / LQO-2H20: TENSÃO",
   horasNoticias: 12,
   codUsuario: "2746",
-  contas: "PMERJ, record_rio, tinojunior, OperacoesRio, ConexaoGuerra, g1rio, LinhaAmarelaRJ, InformeRJO, PopularNewsBR, RJ_OTT, brurj2, informeRJ21, pegavisaorjnews",
+  contas: "PMERJ, record_rio, tinojunior, OperacoesRio, ConexaoGuerra, g1rio, LinhaAmarelaRJ, InformeRJO, PopularNewsBR, RJ_OTT, brurj2, informeRJ21, pegavisaorjnews, jornalextra, jornaldestaqueb, transitorj, sbtrio, DebateRJ, FogoCruzadoRJ, PCERJ, PProcurados, riodenojeiraofc, Caosnorio1",
   minVeiculos: 1, minHistorico: 3, minNoticias: 5,
 };
 
