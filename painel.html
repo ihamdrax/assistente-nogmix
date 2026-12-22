@@ -12,10 +12,11 @@
   header { display:flex; align-items:center; gap:10px; padding:8px 12px; flex-wrap:wrap; background:#0f1115; }
   header h1 { font-size:16px; margin:0 6px 0 0; white-space:nowrap; }
   #atual { color:var(--mut); font-size:12px; margin-left:auto; }
-  nav, .tabs { display:flex; gap:5px; } nav { padding:8px 12px; background:#0f1115; border-bottom:1px solid #2a2e36; position:sticky; top:0; z-index:2; flex-wrap:wrap; }
+  nav, .tabs { display:flex; gap:5px; } nav { justify-content:space-between; padding:8px 12px; background:#0f1115; border-bottom:1px solid #2a2e36; position:sticky; top:0; z-index:2; flex-wrap:wrap; }
   nav button, .tabs button { display:flex; align-items:center; gap:5px; white-space:nowrap; background:#1b1e25; border:1px solid #2a2e36; border-radius:8px; color:var(--mut); padding:6px 9px; cursor:pointer; font-size:13px; transition:background .15s, color .15s, border-color .15s; }
   nav button:hover, .tabs button:hover { background:#242832; color:var(--txt); }
   nav button.on, .tabs button.on { background:#1d3a5a; color:#fff; border-color:var(--blu); }
+  nav button, .tabs button { text-transform:uppercase; letter-spacing:.3px; font-size:12.5px; }
   nav button .ic, .tabs button .ic { font-size:14px; line-height:1; }
   #btConfig { background:#1b1e25; border:1px solid #2a2e36; border-radius:8px; color:var(--txt); font-size:16px; padding:4px 9px; cursor:pointer; }
   #btConfig:hover { background:#242832; } #btConfig.on { background:#1d3a5a; border-color:var(--blu); }
@@ -88,7 +89,7 @@
 </style>
 </head>
 <body>
-<header><h1>🚚 Assistente NOGMIX</h1><div id="navTopo" class="tabs"></div><span style="flex:1"></span><div id="navDir" class="tabs"></div><button id="btConfig" data-aba="config" title="Configurações">⚙️</button><span id="atual">carregando…</span></header>
+<header><h1>🚚 Assistente NOGMIX</h1><span style="flex:1"></span><div id="navTopo" class="tabs"></div><span style="flex:1"></span><div id="navDir" class="tabs"></div><button id="btConfig" data-aba="config" title="Configurações">⚙️</button><span id="atual">carregando…</span></header>
 <nav id="nav"></nav>
 <main>
   <section class="aba" id="resumo"></section>
