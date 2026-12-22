@@ -16,7 +16,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 const $ = (id) => document.getElementById(id);
 
 async function carregar() {
-  S = await chrome.storage.local.get(["brutos", "erros", "coletas", "dispensados", "config", "rastros", "motivos", "aprendidos", "velocidades", "somenteLeitura", "mestre", "compartilhadoEm", "entregas", "trocasPlaca", "enguicos", "online", "onlineStatus", "rastReg", "pontosAtencao", "atencaoEventos", "atencaoNomes", "noticiasPub", "notasPrio"]);
+  S = await chrome.storage.local.get(["brutos", "erros", "coletas", "dispensados", "config", "rastros", "motivos", "aprendidos", "velocidades", "somenteLeitura", "mestre", "compartilhadoEm", "entregas", "trocasPlaca", "enguicos", "online", "onlineStatus", "rastReg", "pontosAtencao", "atencaoEventos", "atencaoNomes", "noticiasPub", "notasPrio", "notasManual"]);
   LEITURA = !!S.somenteLeitura && !S.mestre;
   const cfg = { ...PADRAO, ...(S.config || {}) };
   if (!COM || COM.em !== (await chrome.storage.local.get("comunidadesEm")).comunidadesEm) {
@@ -241,7 +241,7 @@ function renderModo() {
 chrome.storage.onChanged.addListener((mud) => { if (S.mestre && ["dispensados", "motivos", "aprendidos", "config", "trocasPlaca", "statusCli", "cliAprendidos", "enguicos"].some((k) => k in mud)) setTimeout(() => gravarCompartilhado(false), 500); });
 setTimeout(() => gravarCompartilhado(false), 1500);
 
-const CHAVES_BKP = ["dispensados", "motivos", "aprendidos", "config", "velocidades", "trocasPlaca", "statusCli", "cliAprendidos", "enguicos", "rastReg", "pontosAtencao", "atencaoNomes", "atencaoEventos"];
+const CHAVES_BKP = ["dispensados", "motivos", "aprendidos", "config", "velocidades", "trocasPlaca", "statusCli", "cliAprendidos", "enguicos", "rastReg", "pontosAtencao", "atencaoNomes", "atencaoEventos", "notasManual"];
 async function importarArquivo(ev) {
   const f = ev.target.files?.[0]; ev.target.value = "";
   if (!f) return;
@@ -260,6 +260,7 @@ async function importarArquivo(ev) {
     await chrome.storage.local.set({
       dispensados: [...new Set([...(a.dispensados || []), ...(n.dispensados || [])])],
       motivos: { ...(n.motivos || {}), ...(a.motivos || {}) },
+      notasManual: { ...(n.notasManual || {}), ...(a.notasManual || {}) },
       aprendidos: apr,
       config: a.config || n.config,
       velocidades: vel,
@@ -849,33 +850,67 @@ const TIPOS_RAST = { semsinal: ["red", "Sem sinal 30+ min"], semrast: ["red", "S
 // ---------------- Notas (Yago 22/12): Paradas prioritárias do IntegraNog, da nota mais alta para a mais baixa ----------------
 let atualizandoNotas = false;
 const brl = (v) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+// Yago 22/12: feito/não feito vem da aba Entregas (pelo código do cliente); Chegada/Saída editáveis (preenchimento manual = feito)
+const chaveNota = (n) => `${n.dia || ""}|${n.codigo}|${n.placa}`;
+function enderecoCurto(e) { // "RUA X, 111 - LOJA - BAIRRO - CIDADE/RJ" -> "RUA X, 111 - BAIRRO"
+  const p = String(e || "").split(" - ").map((x) => x.trim()).filter(Boolean);
+  if (p.length >= 3) return `${p[0]} - ${p[p.length - 2]}`;
+  return p[0] || "";
+}
+function entregaDaNota(n) {
+  const pb = placaBase(n.placa);
+  const cands = (S.entregas?.carros || []).flatMap((c) => c.itens.filter((x) => String(x.codigo) === String(n.codigo)).map((x) => ({ x, c })));
+  return (cands.find(({ c }) => placaBase(c.placaReal || c.placa) === pb) || cands[0]) || null;
+}
 function renderNotas() {
   const el = $("notas"); if (!el) return;
+  if (el.contains(document.activeElement) && document.activeElement.tagName === "INPUT") return; // não apaga o que você está digitando
   const N = S.notasPrio || {}, hoje = new Date();
   const diaISO = `${hoje.getFullYear()}-${String(hoje.getMonth() + 1).padStart(2, "0")}-${String(hoje.getDate()).padStart(2, "0")}`;
   const doDia = N.dia === diaISO;
-  const notas = doDia ? [...(N.notas || [])].sort((a, b) => b.valor - a.valor) : [];
-  const hh = (t) => t ? new Date(t).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : "";
+  const man = S.notasManual || {};
+  const hhmm = (t) => t ? new Date(t).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : "";
+  const notas = (doDia ? [...(N.notas || [])] : []).sort((a, b) => b.valor - a.valor).map((n) => {
+    const k = chaveNota({ ...n, dia: diaISO }), m = man[k] || {};
+    const e = entregaDaNota(n), it = e?.x;
+    const feitoEnt = it && ["feito", "confirmado", "finalizado", "perto"].includes(it.st);
+    const manual = !!(m.chegada || m.saida);
+    const chegada = m.chegada || (it?.chegada && feitoEnt ? hhmm(it.chegada) : "") || n.chegada || "";
+    const saida = m.saida || (it?.saida && feitoEnt ? hhmm(it.saida) : "") || n.saida || "";
+    const [cor, txt] = manual ? ["grn", "feito (manual)"] : feitoEnt ? (it.fimLonge ? ["grn", "feito (saiu da região da rota)"] : ST[it.st]) : it ? ["red", "não feito"] : ["yel", "não achei na aba Entregas"];
+    return { ...n, k, chegada, saida, cor, txt, feito: manual || !!feitoEnt, placaEnt: e && placaBase(e.c.placaReal || e.c.placa) !== placaBase(n.placa) ? e.c.placa : "" };
+  });
   const botao = `<button class="mini" data-acao="atualizarNotas" ${atualizandoNotas ? "disabled" : ""}>${atualizandoNotas ? "Atualizando…" : "🔄 Atualizar"}</button>`;
-  const info = [doDia && N.lidoEm ? `Lido do IntegraNog às ${hh(N.lidoEm)}.` : "", "Paradas prioritárias do dia (IntegraNog > Monitoramento > Hoje). Atualiza sozinho a cada 10 min se houver uma aba do IntegraNog aberta."].filter(Boolean).join(" ");
+  const info = [doDia && N.lidoEm ? `Lido do IntegraNog às ${hhmm(N.lidoEm)}.` : "", "Paradas prioritárias do dia (IntegraNog > Monitoramento > Hoje). Feito / não feito vem da aba Entregas; se faltar, digite a chegada e a saída (Enter ou clique fora para gravar)."].filter(Boolean).join(" ");
   const avisos = [N.erro && (!N.lidoEm || (N.tentouEm || 0) > N.lidoEm) ? `⚠️ ${esc(N.erro)}` : "", doDia && N.filtro ? `⚠️ ${esc(N.filtro)}` : ""].filter(Boolean);
-  const total = notas.reduce((s, n) => s + n.valor, 0), pend = notas.filter((n) => !/entregue/i.test(n.status)).length;
-  const corSt = (st) => /entregue/i.test(st) ? "grn" : /pendente/i.test(st) || !st ? "yel" : "red";
+  const total = notas.reduce((s, n) => s + n.valor, 0), pend = notas.filter((n) => !n.feito).length;
   const chave = JSON.stringify([atualizandoNotas, N.lidoEm, N.tentouEm, N.erro, N.filtro, notas]);
   if (el.dataset.chave === chave) return;
   el.dataset.chave = chave;
+  const inp = (n, campo) => `<input class="notaHora" data-k="${esc(n.k)}" data-campo="${campo}" value="${esc(n[campo])}" placeholder="--:--" maxlength="5" style="width:58px;text-align:center">`;
   el.innerHTML = `<div class="filtros">${botao} <span class="mut">${info}</span></div>
     ${avisos.length ? `<div class="aviso">${avisos.join("<br>")}</div>` : ""}
     ${!doDia || (N.semRomaneio && !notas.length) ? `<div class="vazio">${doDia && N.semRomaneio ? "O romaneio de hoje ainda não foi importado no IntegraNog. Quando for, clique em Atualizar." : "Ainda sem notas de hoje. Deixe o IntegraNog aberto em Monitoramento > Hoje e clique em Atualizar."}</div>`
       : !notas.length ? '<div class="vazio">Nenhuma parada prioritária hoje.</div>'
-      : `<div class="cards"><div class="card"><b>${notas.length}</b><span>paradas prioritárias</span></div><div class="card"><b>${brl(total)}</b><span>valor total</span></div><div class="card ${pend ? "yel" : "grn"}"><b>${pend}</b><span>ainda não entregues</span></div></div>
-      <table><tr><th>#</th><th>Valor</th><th>Placa</th><th>Cliente</th><th>Notas</th><th>Situação</th><th>Chegada / saída</th><th>Endereço</th></tr>
-      ${notas.map((n, i) => `<tr><td>${i + 1}</td><td><b>${brl(n.valor)}</b></td><td><b>${esc(placaBase(n.placa))}</b>${n.carga ? `<div class="mut">carga ${esc(n.carga)}</div>` : ""}</td>
-        <td>${esc(n.codigo)} - ${esc(n.cliente)}</td><td>${n.qtd}</td>
-        <td><span class="tag ${corSt(n.status)}">${esc(n.status || "—")}</span>${n.alerta ? ` <span class="tag red">${esc(n.alerta)}</span>` : ""}</td>
-        <td>${n.chegada || n.saida ? `${esc(n.chegada || "--:--")} → ${esc(n.saida || "--:--")}${n.tempo ? ` (${esc(n.tempo)})` : ""}` : "—"}</td>
-        <td class="mut">${esc(n.endereco)}</td></tr>`).join("")}</table>`}`;
+      : `<div class="cards"><div class="card"><b>${notas.length}</b><span>paradas prioritárias</span></div><div class="card"><b>${brl(total)}</b><span>valor total</span></div><div class="card ${pend ? "yel" : "grn"}"><b>${pend}</b><span>ainda não feitas</span></div></div>
+      <table><tr><th>#</th><th>Valor</th><th>Placa</th><th>Cliente</th><th>Situação</th><th>Chegada</th><th>Saída</th></tr>
+      ${notas.map((n, i) => `<tr><td>${i + 1}</td><td><b>${brl(n.valor)}</b></td><td><b>${esc(placaBase(n.placa))}</b>${n.placaEnt ? `<div class="mut">feita por ${esc(n.placaEnt)}</div>` : ""}</td>
+        <td>${esc(n.codigo)} - ${esc(n.cliente)}<div class="mut">${esc(enderecoCurto(n.endereco))}</div></td>
+        <td><span class="tag ${n.cor}">${esc(n.txt)}</span>${n.alerta ? ` <span class="tag red">${esc(n.alerta)}</span>` : ""}</td>
+        <td>${inp(n, "chegada")}</td><td>${inp(n, "saida")}</td></tr>`).join("")}</table>`}`;
 }
+async function gravarNotaHora(input) {
+  let v = input.value.trim().replace(/[^\d:]/g, "");
+  if (/^\d{3,4}$/.test(v)) v = v.padStart(4, "0").replace(/(\d\d)(\d\d)/, "$1:$2");
+  if (v && !/^([01]?\d|2[0-3]):[0-5]\d$/.test(v)) { input.style.borderColor = "var(--red)"; return; }
+  input.style.borderColor = "";
+  const { notasManual = {} } = await chrome.storage.local.get("notasManual");
+  const k = input.dataset.k, m = { ...(notasManual[k] || {}), [input.dataset.campo]: v ? v.padStart(5, "0") : "" };
+  if (!m.chegada && !m.saida) delete notasManual[k]; else notasManual[k] = m;
+  await chrome.storage.local.set({ notasManual });
+}
+document.addEventListener("change", (e) => { if (e.target.classList?.contains("notaHora")) gravarNotaHora(e.target); });
+document.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.classList?.contains("notaHora")) e.target.blur(); });
 
 function renderRastreadores() {
   const el = $("rastreadores"); if (!el || !E) return;
