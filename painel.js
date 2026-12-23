@@ -5,7 +5,7 @@ import { chaveTroca, chaveCli, fmtPlaca } from "./entregas.js";
 import { localDe } from "./geo.js";
 
 // Yago 22/12: abas em caixas com ícone, numa linha só; Configurações fica isolada (⚙️ no topo, ao lado de "Atualizado")
-const ABAS = [["resumo", "Resumo", "📊"], ["perigo", "Áreas de perigo", "⛔"], ["alertas", "Alertas do dia", "🔔"], ["veiculos", "Veículos", "🚚"], ["paradas", "Paradas", "⏸️"], ["desvios", "Desvios de rota", "🔀"], ["entregas", "Entregas", "📦"], ["notas", "Notas realizadas", "🧾"], ["rastreadores", "Rastreadores", "📡"], ["atencao", "Mapa", "🗺️"], ["noticias", "Notícias", "📰"]];
+const ABAS = [["resumo", "Resumo", "📊"], ["perigo", "Áreas de perigo", "⛔"], ["alertas", "Alertas do dia", "🔔"], ["veiculos", "Veículos", "🚚"], ["paradas", "Paradas", "⏸️"], ["desvios", "Desvios de rota", "🔀"], ["entregas", "Entregas", "📦"], ["notas", "Notas realizadas", "🧾"], ["rastreadores", "Rastreadores", "📡"], ["agendamentos", "Agendamentos", "🔧"], ["atencao", "Mapa", "🗺️"], ["noticias", "Notícias", "📰"]];
 let aba = localStorage.aba || "resumo";
 let LEITURA = false; // computador só de visualização (registros vêm do computador principal)
 let E = null, S = {}, COM = null; // COM = comunidades (grande: lido só quando muda)
@@ -17,7 +17,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 const $ = (id) => document.getElementById(id);
 
 async function carregar() {
-  S = await chrome.storage.local.get(["brutos", "erros", "coletas", "dispensados", "config", "rastros", "motivos", "aprendidos", "velocidades", "somenteLeitura", "mestre", "compartilhadoEm", "entregas", "trocasPlaca", "enguicos", "online", "onlineStatus", "rastReg", "pontosAtencao", "atencaoEventos", "atencaoNomes", "noticiasPub", "notasPrio", "notasManual"]);
+  S = await chrome.storage.local.get(["brutos", "erros", "coletas", "dispensados", "config", "rastros", "motivos", "aprendidos", "velocidades", "somenteLeitura", "mestre", "compartilhadoEm", "entregas", "trocasPlaca", "enguicos", "online", "onlineStatus", "rastReg", "pontosAtencao", "atencaoEventos", "atencaoNomes", "noticiasPub", "notasPrio", "notasManual", "chamados"]);
   LEITURA = !!S.somenteLeitura && !S.mestre;
   const cfg = { ...PADRAO, ...(S.config || {}) };
   if (!COM || COM.em !== (await chrome.storage.local.get("comunidadesEm")).comunidadesEm) {
@@ -92,6 +92,7 @@ function render(cfg) {
   renderEntregas();
   renderRastreadores();
   renderNotas();
+  renderAgendamentos();
   try { renderAtencao(); } catch (e) { console.error(e); }
   const diag = $("diag") || Object.assign(document.createElement("div"), { id: "diag", className: "mut" });
   if (!diag.isConnected) { diag.style.marginTop = "24px"; $("config").appendChild(diag); }
@@ -352,6 +353,12 @@ document.addEventListener("click", async (ev) => {
     $("c_msg").textContent = "Salvo.";
   } else if (acao === "levantamento") {
     gerarLevantamento();
+  } else if (acao === "atualizarChamados") {
+    if (atualizandoCham) return;
+    atualizandoCham = true; renderAgendamentos();
+    try { await chrome.runtime.sendMessage({ tipo: "atualizarChamados" }); } finally { atualizandoCham = false; await carregar(); }
+  } else if (acao === "agPlaca") {
+    agPlaca = agPlaca === b.dataset.placa ? "" : b.dataset.placa; renderAgendamentos();
   } else if (acao === "atualizarNotas") {
     if (atualizandoNotas) return;
     atualizandoNotas = true; renderNotas();
@@ -926,6 +933,63 @@ async function gravarNotaHora(input) {
 }
 document.addEventListener("change", (e) => { if (e.target.classList?.contains("notaHora")) gravarNotaHora(e.target); });
 document.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.classList?.contains("notaHora")) e.target.blur(); });
+
+// ---------------- Agendamentos (Yago 22/12): chamados de manutenção / socorro da NOGMIX no Unitrac ----------------
+let atualizandoCham = false, agPlaca = "";
+const dataBRms = (t) => { const m = /(\d{2})\/(\d{2})\/(\d{4})(?: (\d{2}):(\d{2}))?/.exec(t || ""); return m ? +new Date(+m[3], m[2] - 1, +m[1], +(m[4] || 0), +(m[5] || 0)) : null; };
+function placaDoChamado(v) { const m = /\(([^)]+)\)/.exec(v || ""); return placaBase((m ? m[1] : v || "").replace(/\s*SEC$/i, "")); }
+function catChamado(l) {
+  const tipo = (l["TIPO SERVIÇO"] || "").toUpperCase(), nat = (l["NATUREZA ATEND"] || "").toUpperCase();
+  if (/SOCORRO T/.test(tipo) || (/SOCORRO/.test(nat) && !/MANUTEN/.test(tipo))) return "socorro";
+  if (/MANUTEN/.test(tipo)) return "manut";
+  return "";
+}
+function renderAgendamentos() {
+  const el = $("agendamentos"); if (!el) return;
+  const C = S.chamados || {};
+  const hoje = new Date(), ini = (d) => +new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate() - d);
+  const inicioMes = +new Date(hoje.getFullYear(), hoje.getMonth(), 1);
+  const lista = (C.tec || []).map((l) => ({ ...l, placa: placaDoChamado(l["VEÍCULO"]), t: dataBRms(l["DATA SOLICITAÇÃO"]), cat: catChamado(l), cancel: /CANCEL/i.test(l["SITUAÇÃO"] || "") }));
+  // um chamado do primário e outro do SEC no mesmo dia para a mesma coisa = 1 ocorrência
+  const vistos = new Set(), conta = {};
+  for (const l of lista) {
+    if (!l.cat || l.cancel || !l.t) continue;
+    const k = `${l.placa}|${l.cat}|${new Date(l.t).toDateString()}`; if (vistos.has(k)) continue; vistos.add(k);
+    const c = (conta[l.placa] = conta[l.placa] || { manut: [0, 0, 0, 0], socorro: [0, 0, 0, 0] })[l.cat];
+    if (l.t >= inicioMes) c[0]++; if (l.t >= ini(60)) c[1]++; if (l.t >= ini(90)) c[2]++; c[3]++;
+  }
+  // todos os veículos da NOGMIX (primários do mapa) + os que aparecem nos chamados
+  const placas = new Set(Object.keys(conta));
+  for (const v of S.brutos?.mapa?.veiculos || []) if (/NOGMIX/i.test(v.empresa || "") && !/SECUND|GUARDIAN/i.test((v.grupo || "") + " " + (v.ident || ""))) placas.add(placaBase(v.ident || v.placa, v.placa));
+  const zero = { manut: [0, 0, 0, 0], socorro: [0, 0, 0, 0] };
+  const linhas = [...placas].filter(Boolean).map((p) => ({ p, ...(conta[p] || zero) }))
+    .sort((a, b) => (b.socorro[2] + b.manut[2]) - (a.socorro[2] + a.manut[2]) || (b.socorro[3] + b.manut[3]) - (a.socorro[3] + a.manut[3]) || a.p.localeCompare(b.p));
+  const abertos = lista.filter((l) => !/CONCLU|CANCEL/i.test(l["SITUAÇÃO"] || "")).sort((a, b) => (b.t || 0) - (a.t || 0));
+  const doCarro = agPlaca ? lista.filter((l) => l.placa === agPlaca).sort((a, b) => (b.t || 0) - (a.t || 0)) : [];
+  const demais = (C.demais || []).map((l) => ({ ...l, t: dataBRms(l["DATA SOLICITAÇÃO"]) })).filter((l) => l.t && l.t >= ini(90)).sort((a, b) => b.t - a.t);
+  const chave = JSON.stringify([atualizandoCham, C.lidoEm, C.tentouEm, C.erro, agPlaca, linhas.length, (C.tec || []).length, S.brutos?.mapa?.veiculos?.length]);
+  if (el.dataset.chave === chave) return;
+  el.dataset.chave = chave;
+  const hh = (t) => t ? new Date(t).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
+  const n = (x, cor) => x ? `<b class="${cor}">${x}</b>` : '<span class="mut">0</span>';
+  const tabChamados = (ls) => `<table><tr><th>Data</th><th>Veículo</th><th>Tipo</th><th>Situação</th><th>Agendado</th><th>Solicitação</th><th>Cód.</th></tr>
+    ${ls.map((l) => `<tr class="${l.cancel ? "dim" : ""}"><td>${esc(l["DATA SOLICITAÇÃO"])}</td><td><b>${esc(l.placa)}</b><div class="mut">${esc(l["VEÍCULO"])}</div></td>
+      <td><span class="tag ${l.cat === "socorro" ? "red" : l.cat === "manut" ? "yel" : ""}">${esc(l["TIPO SERVIÇO"] || "—")}</span>${l["NATUREZA ATEND"] ? `<div class="mut">${esc(l["NATUREZA ATEND"])}</div>` : ""}</td>
+      <td>${esc(l["SITUAÇÃO"])}</td><td>${/\d/.test(l["DATA AGENDADA"] || "") ? esc(l["DATA AGENDADA"]) : "—"}</td><td class="mut">${esc(l["SOLICITAÇÃO"])}</td><td class="mut">${esc(l["CÓD"])}</td></tr>`).join("")}</table>`;
+  el.innerHTML = `<div class="filtros"><button class="mini" data-acao="atualizarChamados" ${atualizandoCham ? "disabled" : ""}>${atualizandoCham ? "Atualizando…" : "🔄 Atualizar"}</button>
+      <span class="mut">${C.lidoEm ? `Lido do Unitrac às ${hh(C.lidoEm)} (Suporte > Chamado Manutenções Técnicas e Demais Solicitações, só NOGMIX). Atualiza sozinho a cada 3 h.` : "Ainda não lido: clique em Atualizar (precisa da aba do Unitrac aberta e logada)."} Chamados cancelados não contam; primário + SEC no mesmo dia contam 1 vez. Clique na placa para ver os chamados dela.</span></div>
+    ${C.erro && (!C.lidoEm || (C.tentouEm || 0) > C.lidoEm) ? `<div class="aviso">⚠️ ${esc(C.erro)}</div>` : ""}
+    ${abertos.length ? `<h2>Chamados em aberto (${abertos.length})</h2>${tabChamados(abertos)}` : ""}
+    <h2>Por veículo</h2>
+    <table><tr><th rowspan="2">Placa</th><th colspan="4" style="text-align:center">Manutenções</th><th colspan="4" style="text-align:center">Socorros</th></tr>
+      <tr><th>Esse mês</th><th>Em 60 dias</th><th>Em 90 dias</th><th>Histórico</th><th>Esse mês</th><th>Em 60 dias</th><th>Em 90 dias</th><th>Histórico</th></tr>
+      ${linhas.map((x) => `<tr class="${x.p === agPlaca ? "atPend" : ""}"><td><button class="mini" data-acao="agPlaca" data-placa="${esc(x.p)}">${esc(x.p)}</button></td>
+        ${x.manut.map((v) => `<td>${n(v, "")}</td>`).join("")}${x.socorro.map((v) => `<td>${n(v, "red")}</td>`).join("")}</tr>
+        ${x.p === agPlaca ? `<tr><td colspan="9">${doCarro.length ? tabChamados(doCarro) : '<div class="vazio">Nenhum chamado desta placa.</div>'}</td></tr>` : ""}`).join("")}
+    </table>
+    ${demais.length ? `<h2>Demais solicitações (últimos 90 dias)</h2><table><tr><th>Data</th><th>Situação</th><th>Tipo</th><th>Solicitação</th><th>Ação realizada</th><th>Protocolo</th></tr>
+      ${demais.map((l) => `<tr><td>${esc(l["DATA SOLICITAÇÃO"])}</td><td>${esc(l["SITUAÇÃO"])}</td><td>${esc(l["TIPO SERVIÇO"])}</td><td>${esc(l["SOLICITAÇÃO"])}</td><td class="mut">${esc(l["AÇÃO REALIZADA"])}</td><td class="mut">${esc(l["PROTOCOLO"])}</td></tr>`).join("")}</table>` : ""}`;
+}
 
 function renderRastreadores() {
   const el = $("rastreadores"); if (!el || !E) return;

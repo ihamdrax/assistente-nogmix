@@ -16,7 +16,6 @@
   nav button, .tabs button { display:flex; align-items:center; gap:5px; white-space:nowrap; background:#1b1e25; border:1px solid #2a2e36; border-radius:8px; color:var(--mut); padding:6px 9px; cursor:pointer; font-size:13px; transition:background .15s, color .15s, border-color .15s; }
   nav button:hover, .tabs button:hover { background:#242832; color:var(--txt); }
   nav button.on, .tabs button.on { background:#1d3a5a; color:#fff; border-color:var(--blu); }
-  nav button, .tabs button { text-transform:uppercase; letter-spacing:.3px; font-size:12.5px; }
   nav button .ic, .tabs button .ic { font-size:14px; line-height:1; }
   #btConfig { background:#1b1e25; border:1px solid #2a2e36; border-radius:8px; color:var(--txt); font-size:16px; padding:4px 9px; cursor:pointer; }
   #btConfig:hover { background:#242832; } #btConfig.on { background:#1d3a5a; border-color:var(--blu); }
@@ -86,6 +85,7 @@
   tr.zb > td {background:rgba(255,255,255,.07)}
     tr.fimEnt > td { background:rgba(46,160,67,.22); } tr.fimEnt > td:first-child { box-shadow: inset 4px 0 0 #2ea043; }
   .entIn { background:#0f1115; color:var(--txt); border:1px solid #2a2e36; border-radius:4px; padding:3px 6px; font:inherit; font-size:13px; }
+  b.red { color:var(--red); }
 </style>
 </head>
 <body>
@@ -101,6 +101,7 @@
   <section class="aba" id="entregas"></section>
   <section class="aba" id="notas"></section>
   <section class="aba" id="rastreadores"></section>
+  <section class="aba" id="agendamentos"></section>
   <section class="aba" id="atencao"></section>
   <section class="aba" id="noticias"></section>
   <div id="visualizador"></div>

@@ -66,6 +66,7 @@ chrome.runtime.onMessage.addListener((m, _s, responder) => {
   if (m?.tipo === "checarConflito") { checarConflito(m.chaves || []).then((c) => responder({ ok: true, conflitos: c })).catch((e) => responder({ ok: false, erro: String(e.message || e) })); return true; }
   if (m?.tipo === "syncAgora") { syncar().then(() => responder(true)); return true; }
   if (m?.tipo === "reagendar") { agendar().then(() => responder(true)); return true; }
+  if (m?.tipo === "atualizarChamados") { coletar("chamados").then(() => responder(true)); return true; }
   if (m?.tipo === "atualizarNotas") { lerNotasPrioritarias().then(() => responder(true), () => responder(false)); return true; }
   if (m?.tipo === "atualizarNoticias") { coletar("noticias").then(() => responder(true)); return true; }
   if (m?.tipo === "atualizarMapa") { Promise.allSettled([coletar("veiculos"), coletar("mapa")]).then(() => responder(true)); return true; }
@@ -166,6 +167,9 @@ async function coletar(nome) {
       await salvar({ mapa }, ["mapa"]);
       try { await atualizarEntregas(mapa); } catch (e) { await registrarErro("entregas", String(e.message || e)); }
       lerNotasPrioritarias(true).catch(() => {}); // a cada leitura do mapa (10 min), se houver aba do IntegraNog
+      chrome.storage.local.get("chamados").then(({ chamados }) => { if (!chamados?.lidoEm || Date.now() - chamados.lidoEm > 3 * 3600000) coletar("chamados"); });
+    } else if (nome === "chamados") {
+      try { await lerChamados(); } catch (e) { const { chamados = {} } = await chrome.storage.local.get("chamados"); await chrome.storage.local.set({ chamados: { ...chamados, erro: String(e.message || e), tentouEm: Date.now() } }); throw e; }
     } else if (nome === "notas") {
       await lerNotasPrioritarias();
     } else if (nome === "noticias") {
@@ -851,4 +855,61 @@ async function lerNotasPrioritarias(silencioso = false) {
     } catch (e) { ultimoErro = String(e.message || e); }
   }
   await guardar({ erro: "Não consegui ler o IntegraNog: " + ultimoErro });
+}
+
+// ---------------- Agendamentos (Yago 22/12): chamados do Unitrac (Suporte > Chamado Manutenções Técnicas / Demais Solicitações) ----------------
+// Roda DENTRO da aba do Unitrac. Só lê: abre o item do menu num quadro invisível (para o Unitrac liberar a tela),
+// filtra EMPRESA contém NOGMIX e mostra até 3000 linhas por página.
+async function CHAMADOS_UNITRAC(item, app) {
+  const f = document.createElement("iframe");
+  f.style.cssText = "position:fixed;left:-10000px;top:0;width:900px;height:600px;border:0;visibility:hidden";
+  document.body.appendChild(f);
+  const ler = async (r) => {
+    const buf = await r.arrayBuffer(), ct = r.headers.get("content-type") || "";
+    let t = new TextDecoder(/8859|latin1|1252/i.test(ct) ? "iso-8859-1" : "utf-8").decode(buf);
+    if (!/8859|utf-8/i.test(ct) && t.includes("\uFFFD")) t = new TextDecoder("iso-8859-1").decode(buf);
+    return t;
+  };
+  try {
+    f.src = `${location.origin}/unitrac/unitrac_menu_principal2/unitrac_menu_principal2_form_php.php?sc_item_menu=${item}&sc_apl_menu=${app}&sc_apl_link=%2Funitrac%2F&sc_usa_grupo=`;
+    const fim = Date.now() + 15000;
+    while (Date.now() < fim) {
+      await new Promise((r) => setTimeout(r, 500));
+      let d; try { d = f.contentDocument; } catch { d = null; }
+      if (d && /unitrac_login|sessaofinalizada/.test(d.location.href)) return { erro: "login" };
+      if (d && d.readyState === "complete" && Date.now() > fim - 12000) break;
+    }
+    const base = `${location.origin}/unitrac/${app}/`;
+    const html = await ler(await fetch(base, { credentials: "include" }));
+    if (/sessaofinalizada|unitrac_login/.test(html)) return { erro: "login" };
+    const init = (html.match(/name=["']?script_case_init["']?\s+value=["']?(\d+)/i) || html.match(/script_case_init=(\d+)/) || [])[1];
+    if (!init) return { erro: "não abriu " + app };
+    const url = `${base}${app}.php`;
+    const post = async (o) => ler(await fetch(url, { method: "POST", credentials: "include", body: new URLSearchParams({ script_case_init: init, ...o }) }));
+    await post({ nmgp_opcao: "fast_search", nmgp_fast_search: "emprecodigo", nmgp_cond_fast_search: "qp", nmgp_arg_fast_search: "NOGMIX" });
+    const t = await post({ nmgp_opcao: "muda_qt_linhas", nmgp_quant_linhas: "3000", rec: "1" });
+    const doc = new DOMParser().parseFromString(t, "text/html");
+    const lab = doc.querySelector('tr[class*="scGridLabel"]');
+    const cab = lab ? [...lab.querySelectorAll("td")].map((td) => (td.innerText || td.textContent || "").replace(/\s+/g, " ").trim()) : [];
+    const linhas = [...doc.querySelectorAll('tr[class*="scGridField"]')].map((tr) => {
+      const tds = [...tr.querySelectorAll("td")].map((td) => (td.textContent || "").replace(/\s+/g, " ").trim());
+      const o = {}; cab.forEach((c, i) => { if (c) o[c] = tds[i] ?? ""; });
+      return o;
+    });
+    return { cab, linhas, total: (t.match(/\[\d+ a \d+ de (\d+)\]/) || [])[1] || "" };
+  } finally { f.remove(); }
+}
+
+async function lerChamados() {
+  const tabId = await abaUnitrac();
+  const pegar = async (item, app) => {
+    const [res] = await chrome.scripting.executeScript({ target: { tabId }, world: "MAIN", func: CHAMADOS_UNITRAC, args: [item, app] });
+    const r = res?.result;
+    if (!r || r.erro) throw new Error(r?.erro === "login" ? LOGIN : "chamados: " + (r?.erro || "sem resposta"));
+    return r.linhas.filter((l) => /NOGMIX/i.test(l["EMPRESA"] || ""));
+  };
+  const tec = await pegar("item_291", "solicitacaotecnica_usuarios_consulta");
+  let demais = [];
+  try { demais = await pegar("item_349", "solicitacaosuporte_usuarios_consulta"); } catch {}
+  await chrome.storage.local.set({ chamados: { lidoEm: Date.now(), tec, demais, erro: "" } });
 }
