@@ -11,6 +11,14 @@ export function dist(a1, o1, a2, o2) {
 }
 
 // Yago 18/12: base da LP Alimentos (onde os carros da LP terminam a rota; carregam na base NOGMIX)
+function dentroPoli(lat, lon, pts) {
+  let d = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [yi, xi] = pts[i], [yj, xj] = pts[j];
+    if ((yi > lat) !== (yj > lat) && lon < ((xj - xi) * (lat - yi)) / (yj - yi) + xi) d = !d;
+  }
+  return d;
+}
 export const BASE_LP = [-22.711724, -43.728966];
 export const LIM = { paradoRaio: 80, paradoMin: 3, provavelMin: 4, provavelDist: 400, baseDist: 400, longeBase: 1500, pertoDist: 200 };
 
@@ -266,6 +274,31 @@ export function montarEntregas(mapa0, posicoes, extras = {}, agora = new Date())
         }
       }
     }
+    // Yago 23/12: quilometragem desde a saída da base até o fim da rota (volta à base, ou parada final em oficina /
+    // lava-jato / garagem / base LP / Lote XV etc. depois do último cliente), mesmo que tenha deixado clientes para trás.
+    let km = null, kmFim = null, kmAndamento = false;
+    if (saida && pts.length && !ehSocorro) {
+      const feitosT = itens0.filter((x) => ["feito", "confirmado", "perto"].includes(x.st)).map((x) => x.saida || x.chegada).filter(Boolean);
+      const tUltCli = feitosT.length ? Math.max(...feitosT) : null;
+      const acabou = terminou || fimLonge || (itens0.length && itens0.every((x) => x.st !== "naofeito" && x.st !== "pendente"));
+      let fim = retorno || null;
+      if (acabou && tUltCli) {
+        const longeCli = (q) => itens0.every((x) => dist(x.lat, x.lon, q.lat, q.lon) > 1000);
+        const lugarFim = (q) => polis.some((pl) => /OFICINA|LAVA|GARAGEM/i.test(pl.grupo || "") && dentroPoli(q.lat, q.lon, pl.pontos)) || dist(q.lat, q.lon, BASE_LP[0], BASE_LP[1]) < LIM.baseDist;
+        const s = segs.find((q) => q.ini > tUltCli && longeCli(q) && ((q.fim - q.ini >= 15 * 60000 && lugarFim(q)) || q.fim - q.ini >= 40 * 60000));
+        if (s && (!fim || s.ini < fim)) fim = s.ini;
+      }
+      if (!fim && !acabou) kmAndamento = true;
+      if (!fim && acabou) fim = fimLonge || null;
+      const t0 = (saida - dia0) / 1000, t1 = fim ? (fim - dia0) / 1000 : Infinity;
+      let m = 0, ant = null;
+      for (const p of pts) {
+        if (p[0] < t0) continue; if (p[0] > t1) break;
+        if (ant) m += dist(ant[1], ant[2], p[1], p[2]);
+        ant = p;
+      }
+      km = Math.round(m / 100) / 10; kmFim = fim;
+    }
     // Yago 18/12: um cliente com 2+ notas aparece uma vez só (vale o melhor status entre as notas)
     const ORD = { feito: 0, confirmado: 1, perto: 2, finalizado: 3, pendente: 4, naofeito: 5 };
     const porCli = new Map();
@@ -287,7 +320,7 @@ export function montarEntregas(mapa0, posicoes, extras = {}, agora = new Date())
     for (const c of clis) if (c.rota) rotas[c.rota] = rotas[c.rota] || { rota: c.rota, n: 0, trocadaDe: c.trocadaDe || "" }, rotas[c.rota].n++;
     const placaReal = clis[0].veiculo || v?.placa || veicId;
     res.carros.push({ veicId: chave, placa: ehSocorro ? placaReal + " Socorro" : placaReal, placaReal, socorro: ehSocorro, socorroDe: ehSocorro ? [...new Set(clis.map((c) => c.trocadaDe))].join(", ") : "", semRastreador: veicId.startsWith("sem:"), rotas: Object.values(rotas), itens, finalizados, total: itens.length, feitas, provaveis: prov, faltam,
-      saida, retorno, fimLonge, viagens: viagens.map((v) => [v.saida, v.volta]), primeira: comHora[0]?.chegada || null, ultima: comHora.length ? comHora[comHora.length - 1].chegada : null,
+      saida, retorno, fimLonge, km, kmFim, kmAndamento, viagens: viagens.map((v) => [v.saida, v.volta]), primeira: comHora[0]?.chegada || null, ultima: comHora.length ? comHora[comHora.length - 1].chegada : null,
       mediaMin: durs.length ? Math.round(durs.reduce((s, x) => s + x, 0) / durs.length) : null,
       semHistorico: !pts.length, viaSec: junto.usouSec, primSemSinal: !!(secs.length && (!prim.length || agora.getTime() - (dia0 + prim[prim.length - 1][0] * 1000) > 30 * 60000)), ultPos: pts.length ? dia0 + pts[pts.length - 1][0] * 1000 : null });
     res.total += itens.length; res.feitas += feitas; res.provaveis += prov; res.faltam += faltam;
