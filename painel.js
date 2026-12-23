@@ -320,11 +320,11 @@ document.addEventListener("click", async (ev) => {
     const { dispensados = [] } = await chrome.storage.local.get("dispensados");
     const s = new Set(dispensados);
     acao === "dispensar" ? s.add(b.dataset.id) : s.delete(b.dataset.id);
-    const campo = document.querySelector(`[data-motivo="${CSS.escape(b.dataset.id)}"]`);
+    const campo = document.querySelector(`[data-motivo="${CSS.escape(b.dataset.campo || b.dataset.id)}"]`);
     const { motivos = {} } = await chrome.storage.local.get("motivos");
     if (acao === "dispensar" && campo?.value.trim()) {
       motivos[b.dataset.id] = campo.value.trim();
-      const item = [...(E?.paradas || []), ...(E?.desvios || [])].find((x) => x.id === b.dataset.id);
+      const item = [...(E?.paradas || []), ...(E?.desvios || [])].find((x) => x.id === b.dataset.id || x.idParada === b.dataset.id);
       const { aprendidos = [] } = await chrome.storage.local.get("aprendidos");
       await chrome.storage.local.set({ aprendidos: aprender(aprendidos, item, campo.value) });
     }
@@ -401,10 +401,10 @@ function renderParadas() {
   const linha = (p) => `<tr class="${p.dispensado ? "dim" : p.nivel}"><td><b>${esc(p.veiculo)}</b></td>
     <td><span class="tag ${p.nivel === "perigo" ? "red" : "yel"}">${p.degrauTxt}</span>${p.ativa ? ' <span class="tag">parado agora</span>' : ""}</td>
     <td>${p.inicio}${p.fim ? " às " + p.fim + (p.min ? ` <b>(${Math.floor(p.min / 60) ? Math.floor(p.min / 60) + "h" + String(p.min % 60).padStart(2, "0") + "m" : p.min + "m"})</b>` : "") : ""}</td><td>${blocosLocal(p.localDet || p.local || p.areas || "")}${p.aprendido ? ` <span class="tag">📘 ${esc(p.aprendido)}</span>` : ""}</td><td><a href="${p.mapa}" target="_blank">mapa</a></td>
-    <td style="white-space:nowrap">${p.dispensado ? `<span class="mut">${esc(motivos[p.id] || (p.auto ? "aprendido" : "sem motivo"))}</span> ${p.auto ? "" : botaoDisp(p.id, true)}`
-      : LEITURA ? "" : `<input class="motivo" data-motivo="${esc(p.id)}" placeholder="motivo (opcional)"> <button class="mini" data-acao="dispensar" data-id="${esc(p.id)}">Remover</button>`}${p.complexa ? ' <span class="complexa">rota complexa</span>' : ""}</td></tr>`;
+    <td style="white-space:nowrap">${p.dispensado ? `<span class="mut">${p.removida ? "removida" : "checado"} · ${esc(motivos[p.removida ? p.idParada : p.id] || motivos[p.id] || (p.auto ? "aprendido" : "sem motivo"))}</span> ${p.auto ? "" : botaoDisp(p.removida ? p.idParada : p.id, true)}`
+      : LEITURA ? "" : `<input class="motivo" data-motivo="${esc(p.id)}" placeholder="motivo (opcional)"> <button class="mini" data-acao="dispensar" data-id="${esc(p.id)}" title="Some agora e avisa de novo daqui a 30 min se continuar parado">Checado</button> <button class="mini" data-acao="dispensar" data-id="${esc(p.idParada || p.id)}" data-campo="${esc(p.id)}" title="Não avisa mais desta parada (só na próxima parada do carro)">Remover</button>`}${p.complexa ? ' <span class="complexa">rota complexa</span>' : ""}</td></tr>`;
   $("paradas").innerHTML = `<div class="filtros">${botaoAtualizar()} <label><input type="checkbox" data-filtro="verDispP" ${filtros.verDispP ? "checked" : ""}> mostrar removidas</label>
-    <span class="mut">Paradas de 30 min ou mais fora da base e de oficinas, só enquanto o carro está na rota. Fora de cliente: avisa uma vez por parada. Em cliente: avisa de novo a cada 30 min (amarelo = 30 min, vermelho = 1h ou mais).</span></div>
+    <span class="mut">Paradas de 30 min ou mais fora da base e de oficinas, só enquanto o carro está na rota. Checado: some agora e avisa de novo a cada 30 min se o carro continuar parado. Remover: não avisa mais dessa parada, só na próxima (amarelo = 30 min, vermelho = 1h ou mais).</span></div>
     ${tabelaParadas("Parados agora", lista.filter((p) => p.ativa), linha, "Nenhum carro parado há 30 min ou mais agora.")}
     ${tabelaParadas("Já saíram", lista.filter((p) => !p.ativa), linha, "Nenhuma parada longa encerrada hoje.")}`;
 }
@@ -561,7 +561,7 @@ function abrirVisualizador(tipo, src, post) {
 function fecharVisualizador() { const v = $("visualizador"); v.classList.remove("on"); v.innerHTML = ""; }
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") { fecharVisualizador(); $("velPop")?.classList.remove("on"); }
-  // Enter no motivo = Remover (fora de cliente: não volta para essa parada; em cliente: volta no próximo degrau de 30 min)
+  // Enter no motivo = Checado (paradas: volta no próximo degrau de 30 min) / Remover (desvios)
   if (e.key === "Enter" && e.target.classList?.contains("motivo")) {
     e.preventDefault();
     document.querySelector(`[data-acao="dispensar"][data-id="${CSS.escape(e.target.dataset.motivo)}"]`)?.click();

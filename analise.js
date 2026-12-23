@@ -337,10 +337,12 @@ export function analisarMapa(mapa, rastros, agora, dispensados, opcoes = {}) {
       if (min >= 30 && !(terminouRota.length && +s.ini >= Math.min(...terminouRota))) {
         // Yago 21/12: fora de cliente sinaliza UMA vez por parada (não a cada 30 min): removida = não volta enquanto o carro
         // ficar ali; parou em outro lugar = nova linha. Parado EM CLIENTE continua avisando a cada 30 min (novo degrau = nova linha).
-        const degrau = Math.floor(min / 30) * 30, id = noCliente ? `parada:${placa}:${s.data}:${degrau}` : `parada:${placa}:${s.data}`;
-        res.paradas.push({ id, veiculo: placa, inicio: hhmm(s.ini), fim: ativa ? "" : hhmm(fim), ativa, degrau, min, degrauTxt: degrau + " min",
+        // Yago 23/12: "Checado" = some só este aviso (volta no próximo degrau de 30 min); "Remover" = some a parada inteira.
+        const degrau = Math.floor(min / 30) * 30, idParada = `parada:${placa}:${s.data}`, id = `${idParada}:${degrau}`;
+        const dispP = dispensados.has(id) || dispensados.has(idParada);
+        res.paradas.push({ id, idParada, removida: dispensados.has(idParada), veiculo: placa, inicio: hhmm(s.ini), fim: ativa ? "" : hhmm(fim), ativa, degrau, min, degrauTxt: degrau + " min",
           nivel: degrau >= 60 ? "perigo" : "atencao", local: ondeTxt, localDet, noCliente: !!noCliente, mapa: mapaUrl, complexa, lat: s.lat, lon: s.lon,
-          aprendido: apr ? `${apr.nome}: “${apr.motivo}”` : "", dispensado: dispensados.has(id) || !!apr?.libera, auto: !dispensados.has(id) && !!apr?.libera });
+          aprendido: apr ? `${apr.nome}: “${apr.motivo}”` : "", dispensado: dispP || !!apr?.libera, auto: !dispP && !!apr?.libera });
       }
       // parada longe de qualquer cliente (não conta posto/lava-jato)
       const longe = clis.length && dmin > (complexa ? 2000 : 1000) && !apoio.some((p) => pertoPoli(s.lat, s.lon, p))
