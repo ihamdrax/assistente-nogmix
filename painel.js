@@ -305,7 +305,7 @@ document.addEventListener("click", async (ev) => {
     $("c_onl").textContent = "Salvo. Sincronizando…";
     return;
   }
-  if (acao.startsWith("at") && ["atFiltro", "atIr", "atApagar", "atSalvarNomes", "atEditar"].includes(acao)) return acaoAtencao(acao, b);
+  if (acao.startsWith("at") && ["atFiltro", "atIr", "atApagar", "atSalvarNomes", "atEditar", "atChecado", "atDesfazerCheck"].includes(acao)) return acaoAtencao(acao, b);
   if (acao === "registrarRast" || acao === "apagarRast") { if (!LEITURA) await acaoRast(acao, b); return; }
   if (acao === "carroSocorro" || acao === "desfazerSocorro") { if (!LEITURA) await marcarSocorro(acao, b); return; }
   if (acao === "carroEnguicado" || acao === "carroResolvido") { if (!LEITURA) await marcarEnguico(acao, b.dataset.placa); return; }
@@ -760,7 +760,7 @@ function chavesDaAcao(acao, b) {
   switch (acao) {
     case "apagarRast": return [`rastReg|${b.dataset.id}`];
     case "atApagar": return [`pontosAtencao|${b.dataset.id}`];
-    case "atSalvarNomes": case "atEditar": return [`atencaoNomes|${b.dataset.id}`];
+    case "atSalvarNomes": case "atEditar": case "atChecado": case "atDesfazerCheck": return [`atencaoNomes|${b.dataset.id}`];
     case "dispensar": case "restaurar": return [`dispensados|${b.dataset.id}`, `motivos|${b.dataset.id}`];
     case "trocarPlaca": return [`trocasPlaca|${d}|${b.dataset.rota}`];
     case "renomearPlaca": return cliDoCarro(b.dataset.id);
@@ -1064,7 +1064,7 @@ carregar();
 // Toda parada de 3+ min dentro de um círculo vira um registro; vocês informam os entregadores.
 let atMapa = null, atCamada = null, atDesenhando = false, atNovo = null, atCirculos = {}, atFiltro = "7";
 const atHora = (t) => new Date(t).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
-const atSemNome = () => Object.entries(S.atencaoEventos || {}).filter(([k, e]) => !(S.atencaoNomes || {})[k]?.nomes && S.pontosAtencao?.[e.ponto] && e.ini > Date.now() - 7 * 864e5).length;
+const atSemNome = () => Object.entries(S.atencaoEventos || {}).filter(([k, e]) => !(S.atencaoNomes || {})[k]?.nomes && !(S.atencaoNomes || {})[k]?.checado && S.pontosAtencao?.[e.ponto] && e.ini > Date.now() - 7 * 864e5).length;
 function atIniciarMapa() {
   const el = $("atencao");
   if (!el || atMapa || typeof L === "undefined") return;
@@ -1148,15 +1148,18 @@ function renderAtencao() {
   const dias = atFiltro === "tudo" ? 9999 : +atFiltro;
   const lim = +new Date(new Date().toDateString()) - (dias - 1) * 864e5;
   const lista = Object.entries(evs).filter(([, e]) => pontos[e.ponto] && e.ini >= lim).map(([k, e]) => ({ k, ...e, n: nomes[k] })).sort((a, b) => b.ini - a.ini);
-  const pendentes = lista.filter((e) => !e.n?.nomes).length;
+  const pendentes = lista.filter((e) => !e.n?.nomes && !e.n?.checado).length;
   const contPonto = (id) => Object.values(evs).filter((e) => e.ponto === id).length;
   const linhaPonto = ([id, p]) => `<tr><td><b>${esc(p.nome)}</b></td><td>${p.raio} m</td><td>${contPonto(id)}</td><td class="mut">${p.em ? atHora(p.em) : ""}${p.por ? " · " + esc(p.por) : ""}</td>
     <td style="white-space:nowrap"><button class="mini" data-acao="atIr" data-id="${esc(id)}">ver no mapa</button> ${LEITURA ? "" : `<button class="mini" data-acao="atApagar" data-id="${esc(id)}">Apagar</button>`}</td></tr>`;
   const linhaEv = (e) => {
     const p = pontos[e.ponto], hora = `${atHora(e.ini)}${e.ultimo ? " → agora" : " às " + new Date(e.fim).toTimeString().slice(0, 5)}`;
-    const campo = e.n?.nomes ? `<b>${esc(e.n.nomes)}</b>${e.n.por ? ` <span class="mut">· ${esc(e.n.por)}</span>` : ""} ${LEITURA ? "" : `<button class="mini" data-acao="atEditar" data-id="${esc(e.k)}">editar</button>`}`
-      : LEITURA ? '<span class="tag yel">falta informar</span>' : `<input class="entIn atNomes" data-ev="${esc(e.k)}" placeholder="nome dos entregadores (ex.: João, Pedro)" style="width:300px"> <button class="mini" data-acao="atSalvarNomes" data-id="${esc(e.k)}">Salvar</button>`;
-    return `<tr class="${e.n?.nomes ? "" : "atPend"}"><td style="white-space:nowrap">${hora}</td><td>${e.min} min</td><td><b>${esc(e.placa)}</b></td><td>${esc(p?.nome || "")} <span class="mut">(${e.dist} m do centro)</span></td><td style="white-space:nowrap">${campo}</td></tr>`;
+    // Yago 29/12: "Checado" = parada normal (ex.: foi fazer cliente), encerra o alerta sem nome dos entregadores
+    const ok = !e.n?.nomes && e.n?.checado;
+    const campo = ok ? `<span class="tag grn">checado · sem problemas</span>${e.n.por ? ` <span class="mut">· ${esc(e.n.por)}</span>` : ""} ${LEITURA ? "" : `<button class="mini" data-acao="atDesfazerCheck" data-id="${esc(e.k)}">desfazer</button>`}`
+      : e.n?.nomes ? `<b>${esc(e.n.nomes)}</b>${e.n.por ? ` <span class="mut">· ${esc(e.n.por)}</span>` : ""} ${LEITURA ? "" : `<button class="mini" data-acao="atEditar" data-id="${esc(e.k)}">editar</button>`}`
+      : LEITURA ? '<span class="tag yel">falta informar</span>' : `<input class="entIn atNomes" data-ev="${esc(e.k)}" placeholder="nome dos entregadores (ex.: João, Pedro)" style="width:300px"> <button class="mini" data-acao="atSalvarNomes" data-id="${esc(e.k)}">Salvar</button> <button class="mini" data-acao="atChecado" data-id="${esc(e.k)}" title="Parada normal (ex.: foi fazer cliente): encerra o alerta sem informar entregadores">Checado</button>`;
+    return `<tr class="${e.n?.nomes || ok ? "" : "atPend"}"><td style="white-space:nowrap">${hora}</td><td>${e.min} min</td><td><b>${esc(e.placa)}</b></td><td>${esc(p?.nome || "")} <span class="mut">(${e.dist} m do centro)</span></td><td style="white-space:nowrap">${campo}</td></tr>`;
   };
   // quem mais aparece
   const porNome = {};
@@ -1196,6 +1199,10 @@ async function acaoAtencao(acao, b) {
     if (!v) return alert("Escreva o nome dos entregadores.");
     atencaoNomes[id] = { nomes: v, em: Date.now(), por: S.online?.nome || "" };
     document.activeElement?.blur();
+  } else if (acao === "atChecado") {
+    atencaoNomes[id] = { checado: true, em: Date.now(), por: S.online?.nome || "" };
+  } else if (acao === "atDesfazerCheck") {
+    delete atencaoNomes[id];
   } else if (acao === "atEditar") {
     const v = prompt("Nome dos entregadores:", atencaoNomes[id]?.nomes || "");
     if (v == null) return;
